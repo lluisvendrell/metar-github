@@ -9,6 +9,7 @@ o tras un parón, las horas que faltan se piden a Ogimet.
 import logging
 import re
 import sqlite3
+import threading
 import time
 from calendar import timegm
 from concurrent.futures import ThreadPoolExecutor
@@ -230,8 +231,14 @@ def leer_boletin(texto, referencia):
 
 # --- Descarga --------------------------------------------------------------------------------
 
+_por_hilo = threading.local()
+
+
 def pedir(url, **parametros):
-    respuesta = requests.get(url, headers=CABECERAS, timeout=(10, 60), **parametros)
+    # Son cientos de archivos del mismo servidor: con la conexión abierta cuestan la mitad.
+    if not hasattr(_por_hilo, "sesion"):
+        _por_hilo.sesion = requests.Session()
+    respuesta = _por_hilo.sesion.get(url, headers=CABECERAS, timeout=(10, 60), **parametros)
     respuesta.raise_for_status()
     return respuesta.text
 

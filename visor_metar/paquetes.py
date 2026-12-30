@@ -35,11 +35,18 @@ CARPETA = os.path.join(CARPETA_COMPONENTE, "paquetes")
 MANIFIESTO = os.path.join(CARPETA, "manifiesto.json")
 DIRECCION = f"component/visor_metar.componente.{NOMBRE_COMPONENTE}/paquetes/"
 NOMBRE_HILO = "paquetes-metar"
-SEGUNDOS_ENTRE_LECTURAS = 240  # el recopilador trae METAR nuevos cada 5 minutos
+AVANCE = os.path.join(CARPETA, "avance.json")
+SEGUNDOS_ENTRE_LECTURAS = 240  # como mucho una por cada descarga del recopilador, que es cada 5 minutos
+SEGUNDOS_SIN_VISITAS = 600  # con el visor abierto pero sin nadie mirando
+SEGUNDOS_SIN_NOVEDAD = 1200  # aunque no lleguen METAR: menos que SEGUNDOS_PARADO
+SEGUNDOS_MIRAR = 15
+SEGUNDOS_HISTORICO = 45 * 60  # lo más que se espera a que acabe de entrar el histórico
+METAR_CARGANDO = 3000  # por minuto: con más, el histórico aún está entrando
 SEGUNDOS_CON_PRISA = 20  # mientras se está cargando el histórico
 HORAS_SEGUIDAS = 60  # de 73: con menos, falta histórico por llegar
 SEGUNDOS_VIEJOS = 2 * 3600  # un archivo que ya no hace falta se conserva: puede haber mapas abiertos con él
-SEGUNDOS_CURVAS = 400
+SEGUNDOS_CURVAS = 840  # las de 36 h de todas las estaciones: es lo más caro de cada repaso
+HORAS_POR_AVANCE = 12  # cada cuántas horas hechas se anota por dónde va
 SEGUNDOS_PARADO = 1800  # sin renovarse en este tiempo, no valen: el visor vuelve a leer la base
 HORAS = 36
 PASO = 1800
@@ -73,7 +80,7 @@ def _guardar(prefijo, datos):
     ruta = os.path.join(CARPETA, nombre)
     if not os.path.isfile(ruta):
         with open(ruta + ".tmp", "wb") as archivo:
-            archivo.write(gzip.compress(texto, 6, mtime=0))
+            archivo.write(gzip.compress(texto, 5, mtime=0))
         _reemplazar(ruta + ".tmp", ruta)
     return nombre
 
@@ -85,6 +92,12 @@ def _abrir_paquete(nombre):
 
 def _tabla(valores):
     """Columna con muchos repetidos: [valores distintos, índice de cada estación]."""
+    valores = list(valores)
+    tipos = set(map(type, valores))
+    if list not in tipos and len(tipos - {str, type(None)}) <= 1:  # sin confundir 1, 1.0 y True
+        distintos = {}
+        indices = [distintos.setdefault(v, len(distintos)) for v in valores]
+        return [list(distintos), indices]
     distintos, indices = {}, []
     for v in valores:
         clave = tuple(v) if isinstance(v, list) else v
@@ -97,7 +110,11 @@ def _base():
 
 
 def _parado():
-    return time.time() - os.stat(MANIFIESTO).st_mtime > SEGUNDOS_PARADO
+    """Sin renovarse. Con el procesador limitado un repaso puede tardar: mientras avance, no está parado."""
+    ultima = os.stat(MANIFIESTO).st_mtime
+    if os.path.isfile(AVANCE):
+        ultima = max(ultima, os.stat(AVANCE).st_mtime)
+    return time.time() - ultima > SEGUNDOS_PARADO
 
 
 def leer_manifiesto(para_crear=False):
@@ -118,25 +135,60 @@ def leer_manifiesto(para_crear=False):
 
 # --- Contenido de los paquetes ---------------------------------------------------------------
 
-def crear_variables(df, numero, prioridades):
-    """{variable: datos} de una hora: solo las estaciones que tienen ese dato."""
-    from .aligerado import zoom_visible
-    from .mapa import COLUMNAS_VARIABLE, ZOOM_MAXIMO_MAPA, ZOOM_MINIMO_MAPA, hueco_estaciones
+def crear_zooms(aeropuertos, numero, prioridades, muchas_horas):
+    """Función que da el zoom desde el que se ve cada estación de una lista."""
+    from .aligerado import Vecinas, zoom_visible
+    from .mapa import ZOOM_MAXIMO_MAPA, ZOOM_MINIMO_MAPA
 
-    prioridad = df["oaci"].map(prioridades).fillna(0)
-    paquetes = {}
+    vecinas = {}
+
+    def argumentos(codigos):
+        return ([aeropuertos[o]["lon"] for o in codigos], [aeropuertos[o]["lat"] for o in codigos],
+                [prioridades.get(o, 0) for o in codigos], codigos)
+
+    def zooms(codigos, hueco):
+        limites = {"zoom_minimo": ZOOM_MINIMO_MAPA, "zoom_maximo": ZOOM_MAXIMO_MAPA}
+        if muchas_horas:
+            clave = (len(numero), *sorted(hueco.items()))
+            if clave not in vecinas:
+                vecinas[clave] = Vecinas(*argumentos(list(numero)), **limites, **hueco)
+            salida = vecinas[clave].zoom_visible([numero[o] for o in codigos])
+        else:
+            salida = zoom_visible(*argumentos(codigos), **limites, **hueco)
+        # Por debajo del zoom mínimo da igual: así las dos formas dan los mismos archivos.
+        return [round(float(z), 3) if z > ZOOM_MINIMO_MAPA else 0.0 for z in salida]
+
+    return zooms
+
+
+def crear_variables(df, numero, zooms):
+    """{variable: datos} de una hora: solo las estaciones que tienen ese dato."""
+    from .mapa import COLUMNAS_VARIABLE, hueco_estaciones
+
+    oaci = df["oaci"].tolist()
+    paquetes, hechos = {}, {}
     for variable, (color, texto, visible) in COLUMNAS_VARIABLE.items():
-        hay = df[visible] > 0
-        filas = df[hay]
+        hay = df[visible].to_numpy() > 0
+        columnas = ["icon_data"] if variable == "Símbolos" else [color, texto]
+        if variable == "Viento":
+            columnas += ["viento_vel_num", "viento_flecha_grados", "viento_flecha_visible"]
+        filas = df[list(dict.fromkeys(columnas))][hay]
+        puestos = [i for i, si in enumerate(hay.tolist()) if si]
+        codigos = [oaci[i] for i in puestos]
+
+        def zoom(etiquetas):
+            # Muchas variables tienen las mismas estaciones y el mismo hueco: se calcula una vez.
+            hueco = hueco_estaciones(variable, etiquetas)
+            clave = (hay.tobytes(), *sorted(hueco.items()))
+            if clave not in hechos:
+                hechos[clave] = zooms(codigos, hueco)
+            return hechos[clave]
+
         capa = {
-            "e": [numero[o] for o in filas["oaci"]],        # estación
-            "f": [i for i, si in enumerate(hay) if si],     # fila en el paquete de tarjetas
+            "e": [numero[o] for o in codigos],  # estación
+            "f": puestos,                       # fila en el paquete de tarjetas
             # Zoom desde el que se ve, sin etiquetas y con ellas.
-            "d": [[round(float(z), 3) for z in zoom_visible(
-                filas["lon"], filas["lat"], prioridad[hay], filas["oaci"],
-                zoom_minimo=ZOOM_MINIMO_MAPA, zoom_maximo=ZOOM_MAXIMO_MAPA,
-                **hueco_estaciones(variable, etiquetas),
-            )] for etiquetas in ((False,) if variable == "Símbolos" else (False, True))],
+            "d": [zoom(etiquetas) for etiquetas in ((False,) if variable == "Símbolos" else (False, True))],
         }
         if variable == "Símbolos":
             capa["i"] = _tabla(d["url"] for d in filas["icon_data"])
@@ -303,7 +355,24 @@ def _ultimo_metar(con, aeropuertos, limite):
     return None
 
 
-def crear_paquetes():
+def _escribir(ruta, datos):
+    with open(ruta + ".tmp", "w", encoding="utf-8") as archivo:
+        json.dump(datos, archivo, separators=(",", ":"))
+    _reemplazar(ruta + ".tmp", ruta)
+
+
+def _leer_avance(programa):
+    try:
+        with open(AVANCE, encoding="utf-8") as archivo:
+            avance = json.load(archivo)
+        sirve = avance["base"] == _base() and avance["programa"] == programa
+        archivos = [a for h in avance["horas"] for a in (h["k"], h["r"], *h["h"].values()) if a] if sirve else []
+        return avance if sirve and all(os.path.isfile(os.path.join(CARPETA, a)) for a in archivos) else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def crear_paquetes(segundos_curvas=SEGUNDOS_CURVAS):
     """Lee la base y crea lo que falte. Devuelve cuántas horas se han rehecho."""
     from . import aeropuertos as catalogo_aeropuertos
     from .cache import obtener_cache_renderizado_ram
@@ -332,6 +401,7 @@ def crear_paquetes():
         anterior = {}
     sigue_completo = bool(anterior) and anterior["completo"] and not _parado()
     previas = {h["t"]: h for h in anterior.get("horas", [])}
+    avance = _leer_avance(programa)  # lo que dejó hecho un repaso que no pudo acabar
 
     with closing(sqlite3.connect(f"file:{os.path.abspath(ruta)}?mode=ro", uri=True, timeout=30)) as con:
         ultimo = _ultimo_metar(con, aeropuertos, limite_sql)
@@ -340,8 +410,11 @@ def crear_paquetes():
         firmas = _firmas_por_hora(con, limite_sql)
         # Las estaciones nuevas se añaden al final: así los números de las demás no cambian.
         estaciones = _abrir_paquete(anterior["estaciones"])["oaci"] if anterior else []
+        if avance and avance["oaci"][:len(estaciones)] == estaciones:
+            estaciones = avance["oaci"]
+            previas |= {h["t"]: h for h in avance["horas"]}
         estaciones = [o for o in estaciones if o in aeropuertos] if all(o in aeropuertos for o in estaciones) else []
-        if anterior and not estaciones:
+        if not estaciones:
             previas = {}
         conocidas = set(estaciones)
         estaciones += [o for o in (str(f[0]).strip().upper() for f in con.execute(
@@ -355,8 +428,11 @@ def crear_paquetes():
             cobertura = ()
         fin = int(redondear_a_30_minutos(ultimo).timestamp())
         horas, rehechas = [], 0
+        tiempos = range(fin, fin - HORAS * 3600 - 1, -PASO)
+        por_hacer = sum(previas.get(t, {}).get("firma") != firmas.get(t, "") for t in tiempos)
+        zooms = crear_zooms(aeropuertos, numero, prioridades, muchas_horas=por_hacer > 6)
         # De la más reciente a la más antigua: es el orden en que se miran.
-        for t in range(fin, fin - HORAS * 3600 - 1, -PASO):
+        for t in tiempos:
             previa = previas.get(t, {})
             hora = {"t": t, "firma": firmas.get(t, ""), "firma_rayos": ""}
             if previa.get("firma") == hora["firma"]:
@@ -372,7 +448,7 @@ def crear_paquetes():
                 obtener_cache_renderizado_ram()["nodos_estacion"].clear()
                 hora |= {
                     "n": len(df), "k": _guardar("k", crear_tarjetas(df)),
-                    "h": {v: _guardar("h", p) for v, p in crear_variables(df, numero, prioridades).items()},
+                    "h": {v: _guardar("h", p) for v, p in crear_variables(df, numero, zooms).items()},
                 }
                 rehechas += 1
             if cobertura:
@@ -383,10 +459,12 @@ def crear_paquetes():
             else:
                 hora["nr"], hora["r"] = crear_rayos(t, cobertura) if cobertura else (0, None)
             horas.append(hora)
+            if rehechas and rehechas % HORAS_POR_AVANCE == 0:
+                _escribir(AVANCE, {"base": _base(), "programa": programa, "oaci": estaciones, "horas": horas})
         horas.reverse()
 
         curvas, hora_curvas = anterior.get("curvas"), anterior.get("hora_curvas", 0)
-        if not curvas or time.time() - hora_curvas > SEGUNDOS_CURVAS:
+        if not curvas or time.time() - hora_curvas > segundos_curvas:
             curvas, hora_curvas = crear_curvas(con, aeropuertos, estaciones, limite_sql, ahora), time.time()
 
     datos = {
@@ -405,16 +483,16 @@ def crear_paquetes():
     _limpiar({
         datos["lista"], datos["estaciones"], datos["iconos"], *(h["k"] for h in horas), *(h["r"] for h in horas if h["r"]),
         *(a for h in horas for a in h["h"].values()), *(a for celdas in curvas.values() for a in celdas.values())})
-    with open(MANIFIESTO + ".tmp", "w", encoding="utf-8") as archivo:
-        json.dump(datos, archivo, separators=(",", ":"))
-    _reemplazar(MANIFIESTO + ".tmp", MANIFIESTO)
+    _escribir(MANIFIESTO, datos)
+    if os.path.isfile(AVANCE):
+        os.remove(AVANCE)
     return rehechas
 
 
 def _limpiar(usados):
     """La fecha de un archivo es la última vez que hizo falta; pasado el plazo, se borra."""
     for entrada in list(os.scandir(CARPETA)):
-        if entrada.name == os.path.basename(MANIFIESTO):
+        if entrada.name in (os.path.basename(MANIFIESTO), os.path.basename(AVANCE)):
             continue
         try:
             if entrada.name in usados:
@@ -427,12 +505,68 @@ def _limpiar(usados):
 
 # --- Lanzamiento desde el visor --------------------------------------------------------------
 
-def _repetir():
+def _consultar(sql, *valores):
+    """Primera casilla de una consulta; None si no hay base, tabla o filas."""
+    try:
+        with closing(sqlite3.connect(f"file:{_base()}?mode=ro", uri=True, timeout=5)) as con:
+            fila = con.execute(sql, valores).fetchone()
+            return fila and fila[0]
+    except sqlite3.Error:
+        return None
+
+
+def _ultima_descarga():
+    return _consultar("SELECT MAX(finished_at) FROM cycle_metrics WHERE status = 'OK'")
+
+
+def _hay_visitas():
+    """False solo si es seguro que nadie tiene el visor abierto."""
+    try:
+        from streamlit import runtime
+
+        return runtime.get_instance()._session_mgr.num_active_sessions() > 0
+    except Exception:  # es una parte interna de Streamlit: si cambia, se trabaja como siempre
+        return True
+
+
+def _esperar_historico():
+    """Recién instalado, el histórico tarda unos minutos: hacer antes los paquetes sería hacerlos dos veces."""
+    inicio = time.time()
+    desde = _utc(inicio).isoformat()
+    total = _consultar("SELECT MAX(rowid) FROM metar_clean") or 0
+    while leer_manifiesto() is None and time.time() - inicio < SEGUNDOS_HISTORICO:
+        if _consultar("SELECT 1 FROM cycle_metrics WHERE source LIKE 'OGIMET%' AND finished_at > ?", desde):
+            return
+        time.sleep(SEGUNDOS_MIRAR)
+        horas = _consultar(
+            "SELECT COUNT(DISTINCT substr(obs_time, 1, 13)) FROM metar_clean WHERE obs_time >= ?",
+            (_utc(time.time()) - timedelta(hours=HORAS)).isoformat(timespec="seconds")) or 0
+        antes, total = total, _consultar("SELECT MAX(rowid) FROM metar_clean") or 0
+        if horas * 2 >= HORAS_SEGUIDAS and total - antes < METAR_CARGANDO * SEGUNDOS_MIRAR / 60:
+            return
+
+
+def _esperar_novedades(ultima, vista):
+    """Hasta que haya METAR nuevos y toque: antes si hay alguien mirando."""
     while True:
-        espera = SEGUNDOS_ENTRE_LECTURAS
+        time.sleep(SEGUNDOS_MIRAR)
+        pasado = time.time() - ultima
+        if pasado >= SEGUNDOS_SIN_NOVEDAD:
+            return
+        if pasado >= (SEGUNDOS_ENTRE_LECTURAS if _hay_visitas() else SEGUNDOS_SIN_VISITAS):
+            actual = _ultima_descarga()
+            if actual is None or actual != vista:
+                return
+
+
+def _repetir():
+    _esperar_historico()
+    while True:
+        inicio, vista, espera = time.time(), _ultima_descarga(), 0
         try:
             fin = subprocess.run(
-                [sys.executable, "-m", "visor_metar.paquetes"], cwd=RAIZ, timeout=1200,
+                [sys.executable, "-m", "visor_metar.paquetes"] + ([] if _hay_visitas() else ["--sin-visitas"]),
+                cwd=RAIZ, timeout=3600,
                 env={**os.environ, "METAR_DB_PATH": os.path.abspath(ruta_base_metar()), "PYTHONIOENCODING": "utf-8"},
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
                 | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
@@ -441,7 +575,13 @@ def _repetir():
                 espera = SEGUNDOS_CON_PRISA if fin.returncode == CODIGO_FALTA else 60
         except (OSError, subprocess.SubprocessError):
             registro.warning("No se pudieron crear los paquetes del mapa", exc_info=True)
-        time.sleep(espera)
+            espera = 60
+        # Si le ha costado mucho (procesador limitado), descansa al menos lo mismo que ha trabajado.
+        espera = max(espera, min(time.time() - inicio, SEGUNDOS_SIN_VISITAS)) if espera else 0
+        if espera:
+            time.sleep(espera)
+        else:
+            _esperar_novedades(time.time() if time.time() - inicio > SEGUNDOS_ENTRE_LECTURAS else inicio, vista)
 
 
 def mantener_paquetes():
@@ -456,10 +596,10 @@ if __name__ == "__main__":
     if hasattr(os, "nice"):
         os.nice(15)  # primero, quien está usando el mapa
     _inicio = time.time()
-    _hechas = crear_paquetes()
+    _hechas = crear_paquetes(1500 if "--sin-visitas" in sys.argv else SEGUNDOS_CURVAS)
     if "--medir" in sys.argv:
         import resource
         print(f"{_hechas} horas, {time.time() - _inicio:.1f} s, {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024} MB")
     _lista = leer_manifiesto(para_crear=True)
-    if _hechas > 3 or not (_lista and _lista["completo"]):
+    if not (_lista and _lista["completo"]):
         sys.exit(CODIGO_FALTA)

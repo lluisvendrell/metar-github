@@ -8,6 +8,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import closing
@@ -37,6 +38,23 @@ def _cerrar_con_el_visor():
     ctypes.CDLL(None).prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
 
 
+def _apartar_datos():
+    """Pone la carpeta de datos fuera de la del programa, con un enlace en su sitio.
+
+    Streamlit vigila cada archivo que cambia en la carpeta del programa: con la base dentro,
+    gastaba procesador en cada escritura del recopilador. Si la carpeta ya existe, no se toca.
+    """
+    carpeta = os.path.join(RAIZ, "metar_datos")
+    if sys.platform != "linux" or os.path.exists(carpeta):
+        return
+    try:
+        if os.path.islink(carpeta):  # el enlace sigue, pero lo que señalaba se ha borrado
+            os.remove(carpeta)
+        os.symlink(tempfile.mkdtemp(prefix="metar_datos_"), carpeta, target_is_directory=True)
+    except OSError:
+        registro.warning("Los datos se quedan en la carpeta del programa", exc_info=True)
+
+
 def _vigilar(ruta):
     while True:
         try:
@@ -61,6 +79,7 @@ def mantener_recopilador():
         if any(hilo.name == NOMBRE_VIGILANTE for hilo in threading.enumerate()):
             return
         ruta = version_mas_alta("recopilador_metar_global_v*.py")
+        _apartar_datos()
         threading.Thread(target=_vigilar, args=(ruta,), name=NOMBRE_VIGILANTE, daemon=True).start()
 
 

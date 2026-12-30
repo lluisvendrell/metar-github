@@ -8,7 +8,7 @@ from .instantes import COLUMNAS_DF_MAPA
 from .aeropuertos import prioridades_aeropuertos
 from .aligerado import zoom_visible
 from .avisos import HTML_TARJETA_AVISO, crear_capas_avisos
-from .boyas import crear_capas_boyas
+from .boyas import VALORES, crear_capas_boyas, crear_capas_valores
 from .ciclones import crear_capas_ciclones
 from .encuadre import vista_inicial
 from .fondo import LETRA, estilo_mapa
@@ -364,7 +364,15 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
     )
     lista_capas.append(capa_iconos)
 
-    if boyas:
+    if boyas and variable_elegida in VALORES:
+        lista_capas.extend(crear_capas_valores(
+            boyas, st.session_state["zoom_mapa"], aligerar, es_viento, etiquetas_visibles, {
+                "metros": metros_punto, "radio": radio_minimo, "radio_cerca": RADIO_PUNTO_CERCA,
+                "flecha_svg": _SVG_FLECHA_VIENTO, "flecha_cerca": LARGO_FLECHA_CERCA,
+                "flecha": LARGO_FLECHA_CON_TEXTO if etiquetas_visibles else LARGO_FLECHA_LEJOS,
+                "texto_lejos": PIXELES_TEXTO_LEJOS, "texto_cerca": PIXELES_TEXTO_CERCA, "peso": PESO_TEXTO,
+            }))
+    elif boyas:
         lista_capas.extend(crear_capas_boyas(
             boyas, st.session_state["zoom_mapa"], aligerar,
             PIXELES_ICONO_LEJOS, PIXELES_ICONO_CERCA, ZOOM_ICONO_GRANDE))
