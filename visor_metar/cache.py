@@ -9,6 +9,7 @@ import threading
 
 import streamlit as st
 
+from .luna import poner_luna
 from .rutas import RAIZ
 
 
@@ -100,14 +101,19 @@ def publicar_icono(uri):
     return f"{URL_ICONOS}/{nombre}"
 
 
-def obtener_icon_data_cacheado(nombre_archivo):
-    """Devuelve el diccionario icon_data reutilizando la misma referencia en RAM por icono SVG."""
+def obtener_icon_data_cacheado(nombre_archivo, luna=None):
+    """Devuelve el diccionario icon_data reutilizando la misma referencia en RAM por icono SVG.
+
+    luna: (fase, giro) con los que se dibuja la luna del icono; None deja el SVG como está.
+    """
     cache_iconos = obtener_cache_renderizado_ram()["icon_data"]
-    clave = nombre_archivo or "unknown.svg"
+    nombre = nombre_archivo or "unknown.svg"
+    clave = (nombre, luna)
     icon_obj = cache_iconos.get(clave)
     if icon_obj is None:
+        uri = obtener_icono_base64(nombre)
         icon_obj = {
-            "url": publicar_icono(obtener_icono_base64(clave)),
+            "url": publicar_icono(poner_luna(uri, *luna) if luna else uri),
             "width": 100,
             "height": 100,
             "anchorY": 50,

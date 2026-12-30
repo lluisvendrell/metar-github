@@ -34,6 +34,9 @@ DE_DIA = {
     "niebla_parcial_luna.svg": "niebla_parcial_sol.svg",
 }
 
+# Símbolos en los que luna.py dibuja la fase y la inclinación de cada lugar.
+CON_LUNA = frozenset(DE_NOCHE.values())
+
 
 def es_de_noche(dt_utc, latitud, longitud):
     """Sol bajo el horizonte en la estación. Misma fórmula que el recopilador."""

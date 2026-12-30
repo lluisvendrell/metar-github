@@ -23,7 +23,8 @@ from .colores import (
 )
 from .cache import obtener_cache_renderizado_ram, obtener_icon_data_cacheado
 from .datos_metar import redondear_a_30_minutos
-from .dia_noche import ajustar_simbolo
+from .dia_noche import CON_LUNA, ajustar_simbolo
+from .luna import luna_del_lugar
 from .sparkline import construir_datos_sparkline_24h
 from .tarjeta import SIN_DATO, crear_textos_tarjeta
 
@@ -157,7 +158,11 @@ def procesar_datos_para_tiempo(
             nombre_archivo_icono = ajustar_simbolo(
                 rep_actual.get("simbolo") or "unknown.svg", dt_actual, info["lat"], info["lon"]
             )
-            icon_data_obj = obtener_icon_data_cacheado(nombre_archivo_icono)
+            luna = (
+                luna_del_lugar(dt_actual, info["lat"], info["lon"])
+                if nombre_archivo_icono in CON_LUNA else None
+            )
+            icon_data_obj = obtener_icon_data_cacheado(nombre_archivo_icono, luna)
             hay_fenomeno_observado = bool(rep_actual.get("phenomena") or rep_actual.get("weather_code"))
             simbolo_actual = (rep_actual.get("codigo_fenomeno") or "—") if hay_fenomeno_observado else "—"
 
