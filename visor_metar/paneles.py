@@ -209,8 +209,8 @@ def mostrar_panel_boyas(mensaje_boyas, hay_boyas, variable="Símbolos"):
         st.toggle(
             "Boyas y oleaje",
             key="mostrar_boyas_mapa",
-            help="Altura de las olas medida por boyas y plataformas, cada hora. Acerca el mapa para ver los metros. "
-                 "Con Temperatura, Presión o Viento, cada boya enseña ese dato.",
+            help="Con Tiempo, las olas que miden boyas y plataformas cada hora. Con Temperatura, Presión o Viento, "
+                 "ese dato de cada boya. Enciende Etiquetas para ver los números.",
         )
         if not st.session_state.get("mostrar_boyas_mapa"):
             return
@@ -241,7 +241,7 @@ def mostrar_panel_opciones():
         st.toggle(
             "Etiquetas",
             key="mostrar_etiquetas_mapa",
-            help="El dato de cada estación, en el mapa",
+            help="El dato de cada estación y de cada boya, en el mapa",
         )
         st.toggle(
             "Tarjetas al tocar" if es_movil() else "Tarjetas al pasar el cursor",

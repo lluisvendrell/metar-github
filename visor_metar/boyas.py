@@ -24,6 +24,7 @@ from .avisos import publicar, tarjeta
 from .boyas_descarga import CAMPOS, CON_PUERTOS_DEL_ESTADO, PUERTOS_DEL_ESTADO, descargar, es_boya
 from .cache import obtener_icon_data_cacheado
 from .colores import obtener_color_presion, obtener_color_temperatura, obtener_color_viento
+from .estado import nombre_variable
 from .fondo import LETRA
 from .rutas import leer_web, ruta_base_metar
 
@@ -49,7 +50,6 @@ SIN_OLAS = ("Sin dato de olas", "boya.svg", (203, 213, 225))
 
 PIXELES_HUECO = 20  # como el de los símbolos de mapa.py
 PIXELES_HUECO_ALTURA = 40
-ZOOM_ALTURA = 5  # la altura en metros sale al acercar el mapa hasta aquí
 # Variable del mapa -> (dato de la boya, cómo se nombra). Con las demás variables se ven las olas.
 VALORES = {"Temperatura": ("aire", "temperatura"), "Presión": ("presion", "presión"), "Viento": ("viento", "viento")}
 BORDE_PUNTO = [13, 17, 23, 230]  # como el de las estaciones
@@ -207,7 +207,7 @@ def _repartir(partes, sitios, desde):
 
 
 def crear_dibujo(partes):
-    """Una fila por boya para el navegador, con el zoom desde el que se ve y desde el que lleva su altura."""
+    """Una fila por boya para el navegador, con el zoom desde el que se ve y desde el que cabe su altura."""
     if not partes:
         return []
     sitios = [situar(p) for p in partes]
@@ -220,7 +220,7 @@ def crear_dibujo(partes):
     return [{
         "p": [round(lon_dibujo, 4), round(lat_dibujo, 4)], "i": obtener_icon_data_cacheado(grado(p["ola"])[1]),
         "b": inicio, "f": fin,
-        "d": round(max(float(desde[n]), inicio), 2), "a": round(max(float(altura[n]), ZOOM_ALTURA, inicio), 2),
+        "d": round(max(float(desde[n]), inicio), 2), "a": round(max(float(altura[n]), inicio), 2),
         "w": "" if p["ola"] is None else f"{_decimal(p['ola'])} m", "m": posicion(s[0], s[1]),
         **{k: v for k, v in ficha(p, s[2]).items() if v != ""},
     } for p, s, n, inicio, fin, lat_dibujo, lon_dibujo in _repartir(partes, sitios, desde)]
@@ -272,10 +272,13 @@ def preparar_dibujo(hora, descarga, variable="", etiquetas=False):
 def obtener_boyas(tiempo, variable="Símbolos", etiquetas=False):
     """(dirección o None, mensaje). Un fallo no afecta al resto del visor.
 
-    Con las variables de VALORES, cada boya lleva su dato como los aeropuertos; con las demás, sus olas.
+    Con Símbolos, cada boya lleva sus olas; con las variables de VALORES, su dato como los aeropuertos;
+    con las demás no hay boyas (LLUIS, 30/12/2026).
     """
     if not st.session_state.get("mostrar_boyas_mapa"):
         return None, ""
+    if variable != "Símbolos" and variable not in VALORES:
+        return None, f"Las boyas no se muestran con {nombre_variable(variable)}. Las olas salen con Tiempo."
     esperar = "Descargando las boyas. Vuelve a encender la capa en un minuto."
     if not os.path.isfile(ruta_base_boyas()):
         return None, esperar
@@ -301,26 +304,28 @@ def obtener_boyas(tiempo, variable="Símbolos", etiquetas=False):
 
 
 def crear_capas_boyas(direccion, zoom, aligerar, pixeles_lejos, pixeles_cerca, zoom_cerca):
-    """Dibujo de cada boya y, al acercar, su altura de ola. Los tamaños son los de los símbolos."""
+    """Dibujo de cada boya y, con «Etiquetas», su altura de ola. Los tamaños son los de los símbolos."""
     # web/aligerado.js pone en filter_range el zoom que se está viendo: cada dibujo sale desde un
     # zoom y hasta otro, porque cerca de la costa se aparta más cuanto más lejos está el mapa.
     filtro = {"extensions": [{"@@type": "DataFilterExtension", "filterSize": 2}],
               "filter_range": [[-1, zoom], [zoom, ZOOM_FIN]], "filter_enabled": True}
-    return [
+    capas = [
         pdk.Layer(
             "IconLayer", id="capa-boyas-simbolos", data=direccion, get_position="p", get_icon="i",
             get_size=pixeles_cerca / 2 ** zoom_cerca, size_units=pdk.types.String("common"),
             size_min_pixels=pixeles_lejos, size_max_pixels=pixeles_cerca, pickable=True,
             get_filter_value="[d, f]" if aligerar else "[b, f]", **filtro,
         ),
-        pdk.Layer(
+    ]
+    if st.session_state.get("mostrar_etiquetas_mapa"):
+        capas.append(pdk.Layer(
             "TextLayer", id="capa-boyas-alturas", data=direccion, get_position="p", get_text="w",
-            get_size=12, get_color=[255, 255, 255, 255], get_pixel_offset=[0, 27],
+            get_size=12, get_color=[255, 255, 255, 255], get_pixel_offset=[0, 20],
             font_family=pdk.types.String(LETRA), font_weight=700, character_set=pdk.types.String("auto"),
             font_settings={"sdf": True}, outline_width=4, outline_color=[13, 17, 23, 255],
             get_filter_value="[a, f]", pickable=False, **filtro,
-        ),
-    ]
+        ))
+    return capas
 
 
 def crear_capas_valores(direccion, zoom, aligerar, viento, etiquetas, medidas):
