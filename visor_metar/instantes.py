@@ -159,7 +159,7 @@ def procesar_datos_para_tiempo(
                 rep_actual.get("simbolo") or "unknown.svg", dt_actual, info["lat"], info["lon"]
             )
             luna = (
-                luna_del_lugar(dt_actual, info["lat"], info["lon"])
+                luna_del_lugar(dt_actual, info["lat"])
                 if nombre_archivo_icono in CON_LUNA else None
             )
             icon_data_obj = obtener_icon_data_cacheado(nombre_archivo_icono, luna)

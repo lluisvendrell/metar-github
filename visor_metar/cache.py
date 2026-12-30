@@ -104,7 +104,7 @@ def publicar_icono(uri):
 def obtener_icon_data_cacheado(nombre_archivo, luna=None):
     """Devuelve el diccionario icon_data reutilizando la misma referencia en RAM por icono SVG.
 
-    luna: (fase, giro) con los que se dibuja la luna del icono; None deja el SVG como está.
+    luna: lo que da luna_del_lugar, con lo que se dibuja la luna del icono; None deja el SVG como está.
     """
     cache_iconos = obtener_cache_renderizado_ram()["icon_data"]
     nombre = nombre_archivo or "unknown.svg"

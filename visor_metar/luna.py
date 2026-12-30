@@ -1,7 +1,8 @@
-"""La luna de los símbolos nocturnos: su fase y la inclinación con que se ve en cada estación.
+"""La luna de los símbolos nocturnos: su fase y la inclinación con que se ve según la latitud.
 
-Sale de la hora del METAR y de las coordenadas, sin red. Es aproximada a propósito: cuatro
-fases y el giro en pasos de GRADOS_GIRO. En el hemisferio sur se ve al revés que en el norte.
+El llenado es el de la hora del METAR, redondeado, y es el mismo en toda la Tierra. El giro
+depende solo de la latitud, no de la hora: así cada sitio tiene la misma luna toda la noche.
+En el norte la menguante es una C, en el sur se ve al revés y hacia el ecuador se tumba.
 La luna se dibuja sobre la que trae cada SVG de icon_svg_fixed; esos archivos no se tocan.
 """
 
@@ -12,12 +13,13 @@ from datetime import datetime, timezone
 from functools import lru_cache
 
 
-FASES = ("nueva", "creciente", "llena", "menguante")
-# Cada giro distinto es un icono más que pide el navegador; más fino no se aprecia a 40 px.
-GRADOS_GIRO = 15
+PASO_LLENADO = 10  # por ciento
+# Cada giro distinto es un icono más por símbolo. Medido con METAR reales, viendo todo el mundo:
+# cada 5° el mapa tarda lo mismo que con la luna de cuatro fases; cada 1° (el doble de iconos), un 25 % más.
+GRADOS_LATITUD = 5
+# Desde esta latitud, norte o sur, la luna se dibuja derecha; hacia el ecuador se va tumbando.
+LATITUD_DERECHA = 40
 
-# Forma de C de la creciente y la menguante: 0, media luna recta; cerca de 1, una C muy fina.
-CURVA_C = 0.45
 BORDE_LUZ = 3
 COLOR_SOMBRA = "#22324A"
 COLOR_MANCHAS_SOMBRA = "#3D5478"
@@ -34,56 +36,30 @@ def _seno(grados):
     return math.sin(math.radians(grados))
 
 
-def _escalar(a, b):
-    return sum(x * y for x, y in zip(a, b))
-
-
-def _cruz(a, b):
-    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-
-
-def _vector(longitud, latitud):
-    lo, la = math.radians(longitud), math.radians(latitud)
-    return (math.cos(la) * math.cos(lo), math.cos(la) * math.sin(lo), math.sin(la))
-
-
 @lru_cache(maxsize=4096)
-def _astros(dt_utc):
-    """Lo común a toda la Tierra: fase, vectores ecuatoriales y hora sidérea."""
+def fase_lunar(dt_utc):
+    """(llenado, creciente): tanto por ciento iluminado, de PASO_LLENADO en PASO_LLENADO."""
     dias = (dt_utc - J2000).total_seconds() / 86400
     elongacion = 297.850 + 12.19074912 * dias
     anomalia_sol = 357.529 + 0.98560028 * dias
     anomalia_luna = 134.963 + 13.06499295 * dias
-    latitud = 5.128 * _seno(93.272 + 13.22935024 * dias)
     # Términos principales de Meeus: error de unas décimas de grado.
-    longitud_luna = (
-        218.316 + 13.17639647 * dias + 6.289 * _seno(anomalia_luna)
-        + 1.274 * _seno(2 * elongacion - anomalia_luna) + 0.658 * _seno(2 * elongacion)
-        + 0.214 * _seno(2 * anomalia_luna) - 0.185 * _seno(anomalia_sol)
-    )
-    longitud_sol = 280.466 + 0.98564736 * dias + 1.915 * _seno(anomalia_sol) + 0.020 * _seno(2 * anomalia_sol)
-
-    oblicuidad = math.radians(23.439)
-    coseno, seno = math.cos(oblicuidad), math.sin(oblicuidad)
-
-    def ecuatorial(v):
-        return (v[0], v[1] * coseno - v[2] * seno, v[1] * seno + v[2] * coseno)
-
-    fase = FASES[round(((longitud_luna - longitud_sol) % 360) / 90) % 4]
-    sideral = 280.461 + 360.98564737 * dias
-    return fase, ecuatorial(_vector(longitud_luna, latitud)), ecuatorial((0.0, 0.0, 1.0)), sideral
+    separacion = (
+        elongacion + 6.289 * _seno(anomalia_luna) + 1.274 * _seno(2 * elongacion - anomalia_luna)
+        + 0.658 * _seno(2 * elongacion) + 0.214 * _seno(2 * anomalia_luna) - 2.100 * _seno(anomalia_sol)
+    ) % 360
+    llenado = 50 * (1 - math.cos(math.radians(separacion)))
+    return round(llenado / PASO_LLENADO) * PASO_LLENADO, separacion < 180
 
 
-def luna_del_lugar(dt_utc, latitud, longitud):
-    """(fase, giro) de la luna; el giro, en grados y sentido horario respecto a su norte."""
+def luna_del_lugar(dt_utc, latitud):
+    """(llenado, creciente, giro); el giro, en grados y sentido horario: 0 en el norte, 180 en el sur."""
     dt_utc = dt_utc.replace(tzinfo=timezone.utc) if dt_utc.tzinfo is None else dt_utc.astimezone(timezone.utc)
-    fase, luna, norte, sideral = _astros(dt_utc)
-    vertical = _vector(sideral + float(longitud), float(latitud))
-    # Quien mira la luna tiene la vertical arriba; «derecha» es perpendicular a las dos.
-    derecha = _cruz(luna, vertical)
-    arriba = _cruz(derecha, luna)
-    giro = math.degrees(math.atan2(_escalar(norte, derecha), _escalar(norte, arriba)))
-    return fase, round(giro / GRADOS_GIRO) * GRADOS_GIRO % 360
+    llenado, creciente = fase_lunar(dt_utc)
+    latitud = round(float(latitud) / GRADOS_LATITUD) * GRADOS_LATITUD
+    giro = 90 - 90 * max(-1.0, min(1.0, latitud / LATITUD_DERECHA))
+    # En el ecuador la luz queda abajo, como una U: la menguante se tumba hacia el otro lado.
+    return llenado, creciente, giro if creciente else -giro
 
 
 # La luna de los iconos: el único trazado con relleno degradado y borde blanco.
@@ -92,23 +68,24 @@ _DEGRADADO = re.compile(r'<radialGradient[^>]*?\bcx="([\d.]+)"\s+cy="([\d.]+)"\s
 _VISTA = re.compile(r'viewBox="[^"]*"')
 
 
-def _dibujar(fase, giro, x, y, radio):
+def _dibujar(llenado, creciente, giro, x, y, radio):
     """Disco completo con la parte iluminada que toque, centrado en (x, y)."""
     manchas = "".join(
         f'<circle cx="{a * radio:.2f}" cy="{b * radio:.2f}" r="{c * radio:.2f}"/>' for a, b, c in MANCHAS)
     r = f"{radio:.2f}"
-    # En los cuartos, la luz es una C: por dentro la limita una elipse de ancho CURVA_C.
-    c = f"{radio * CURVA_C:.2f}"
-    claro = {
-        "llena": f'<circle r="{r}" ',
-        "creciente": f'<path d="M0-{r}A{r} {r} 0 0 1 0 {r}A{c} {r} 0 0 0 0-{r}z" ',
-        "menguante": f'<path d="M0-{r}A{r} {r} 0 0 0 0 {r}A{c} {r} 0 0 1 0-{r}z" ',
-    }.get(fase)
-    partes = [f'<g transform="translate({x:.2f} {y:.2f}) rotate({giro})">']
-    if fase != "llena":
+    if llenado >= 100:
+        claro = f'<circle r="{r}" '
+    else:
+        # Medio borde del disco y, de vuelta, media elipse: el límite entre luz y sombra.
+        ancho = f"{radio * abs(1 - llenado / 50):.2f}"
+        fuera = int(creciente)
+        dentro = fuera if llenado > 50 else 1 - fuera
+        claro = f'<path d="M0-{r}A{r} {r} 0 0 {fuera} 0 {r}A{ancho} {r} 0 0 {dentro} 0-{r}z" '
+    partes = [f'<g transform="translate({x:.2f} {y:.2f}) rotate({giro:g})">']
+    if llenado < 100:
         partes.append(f'<circle r="{r}" fill="{COLOR_SOMBRA}" stroke="{COLOR_BORDE_SOMBRA}" stroke-width="3"/>'
                       f'<g fill="{COLOR_MANCHAS_SOMBRA}">{manchas}</g>')
-    if claro:
+    if llenado > 0:
         partes.append(
             f'<clipPath id="luz">{claro}/></clipPath>{claro}fill="{COLOR_LUZ}"/>'
             f'<g clip-path="url(#luz)" fill="{COLOR_MANCHAS}">{manchas}</g>'
@@ -116,8 +93,8 @@ def _dibujar(fase, giro, x, y, radio):
     return "".join(partes) + "</g>"
 
 
-def poner_luna(uri, fase, giro):
-    """El icono con la luna de esa fase. Si no se reconoce la suya, lo devuelve igual."""
+def poner_luna(uri, llenado, creciente, giro):
+    """El icono con esa luna. Si no se reconoce la suya, lo devuelve igual."""
     svg = base64.b64decode(uri.split(",", 1)[1]).decode("utf-8", "replace")
     luna, degradado = _LUNA_SVG.search(svg), _DEGRADADO.search(svg)
     if not luna or not degradado:
@@ -127,7 +104,7 @@ def poner_luna(uri, fase, giro):
     escala = r / 27.94
     x, y, radio = cx + 8.87 * escala, cy + 5.63 * escala, 22.6 * escala
     resto = svg[:luna.start()] + svg[luna.end():]
-    svg = svg[:luna.start()] + _dibujar(fase, giro, x, y, radio) + svg[luna.end():]
+    svg = svg[:luna.start()] + _dibujar(llenado, creciente, giro, x, y, radio) + svg[luna.end():]
     if not re.search(r"<(?:path|rect)\b", resto):
         # Luna sola: el disco entero ocupa más que la luna de antes y se vuelve a centrar.
         svg = _VISTA.sub(f'viewBox="{x - 50:.2f} {y - 50:.2f} 100 100"', svg, count=1)

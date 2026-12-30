@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import streamlit as st
 
 
-VERSION = "v3.09"
+VERSION = "v3.11"
 MINUTOS_AVISO_ATRASO = 75  # los METAR se emiten cada 30 o 60 minutos
 
 
