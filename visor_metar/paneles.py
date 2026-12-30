@@ -7,6 +7,10 @@ from datetime import timedelta
 
 import streamlit as st
 
+from .avisos import FUENTES, NIVELES
+from .boyas import FUENTE as FUENTE_BOYAS, GRADOS, SIN_OLAS
+from .cache import obtener_icon_data_cacheado
+from .ciclones import COLOR_SIN_VIENTO, FUENTE as FUENTE_CICLONES, VIENTOS
 from .encuadre import es_movil
 from .estado import OPCIONES_VARIABLES, nombre_variable
 from .leyendas import mostrar_leyenda_variable
@@ -137,6 +141,90 @@ def mostrar_panel_satelite(mensaje_satelite):
         st.caption(mensaje_satelite)
         st.markdown(
             '<div class="metar-fuente">NASA GIBS · NOAA · JMA · Contains modified EUMETSAT Meteosat data</div>',
+            unsafe_allow_html=True,
+        )
+
+
+def mostrar_panel_avisos(mensaje_avisos, fuente):
+    """Capa de avisos oficiales, con sus colores."""
+    with st.sidebar.container(key="seccion_avisos"):
+        st.toggle(
+            "Avisos oficiales",
+            key="mostrar_avisos_mapa",
+            help="Avisos de los servicios meteorológicos: en vigor a la hora del mapa y próximas 24 h.",
+        )
+        if not st.session_state.get("mostrar_avisos_mapa"):
+            return
+        st.caption(mensaje_avisos)
+        if not fuente:
+            return
+        niveles = "".join(
+            f'<span><i class="metar-aviso" style="--nivel:rgb{color};"></i>{nombre}</span>'
+            for nombre, color in NIVELES.values()
+        )
+        st.markdown(
+            f"""<div class="metar-leyenda">
+              <div class="metar-leyenda-marcas">{niveles}</div>
+              <div class="metar-leyenda-marcas"><span><i class="metar-aviso"></i>En vigor</span>
+                <span><i class="metar-aviso" data-tipo="proximo"></i>Próximo</span>
+                <span><i class="metar-aviso" data-tipo="sin-datos"></i>Sin datos</span></div>
+              <div class="metar-fuente">{FUENTES[fuente]}</div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+
+
+def mostrar_panel_ciclones(mensaje_ciclones, hay_ciclones):
+    """Capa de ciclones tropicales, con los colores del viento."""
+    with st.sidebar.container(key="seccion_ciclones"):
+        st.toggle(
+            "Ciclones tropicales",
+            key="mostrar_ciclones_mapa",
+            help="Huracanes, tifones y ciclones activos en el mundo: posición, recorrido y previsión oficial.",
+        )
+        if not st.session_state.get("mostrar_ciclones_mapa"):
+            return
+        st.caption(mensaje_ciclones)
+        if not hay_ciclones:
+            return
+        muestras = "".join(
+            f'<span><i class="metar-aviso" data-tipo="ciclon" style="--nivel:rgb{color};"></i>{texto}</span>'
+            for texto, color in [*((t, c) for _, t, c in reversed(VIENTOS)), ("Sin dato", COLOR_SIN_VIENTO)]
+        )
+        st.markdown(
+            f"""<div class="metar-leyenda">
+              <div class="metar-fuente">Viento máximo en km/h, según cada centro</div>
+              <div class="metar-leyenda-marcas metar-leyenda-filas">{muestras}</div>
+              <div class="metar-leyenda-marcas metar-leyenda-filas"><span><i class="metar-trazo"></i>Recorrido</span>
+                <span><i class="metar-trazo" data-tipo="prevision"></i>Previsión</span></div>
+              <div class="metar-fuente">{FUENTE_CICLONES}</div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+
+
+def mostrar_panel_boyas(mensaje_boyas, hay_boyas):
+    """Capa de boyas, con los dibujos de la escala Douglas."""
+    with st.sidebar.container(key="seccion_boyas"):
+        st.toggle(
+            "Boyas y oleaje",
+            key="mostrar_boyas_mapa",
+            help="Altura de las olas medida por boyas y plataformas, cada hora. Acerca el mapa para ver los metros.",
+        )
+        if not st.session_state.get("mostrar_boyas_mapa"):
+            return
+        st.caption(mensaje_boyas)
+        if not hay_boyas:
+            return
+        filas = "".join(
+            f'<span><img alt="" src="{obtener_icon_data_cacheado(dibujo)["url"]}">{nombre}<em>{altura}</em></span>'
+            for nombre, altura, dibujo in [*((n, t, d) for _, n, t, d, _ in reversed(GRADOS)), (SIN_OLAS[0], "", SIN_OLAS[1])]
+        )
+        st.markdown(
+            f"""<div class="metar-leyenda">
+              <div class="metar-leyenda-olas">{filas}</div>
+              <div class="metar-fuente">{FUENTE_BOYAS}</div>
+            </div>""",
             unsafe_allow_html=True,
         )
 

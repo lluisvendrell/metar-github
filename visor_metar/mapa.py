@@ -6,6 +6,9 @@ import streamlit as st
 
 from .aeropuertos import prioridades_aeropuertos
 from .aligerado import zoom_visible
+from .avisos import HTML_TARJETA_AVISO, crear_capas_avisos
+from .boyas import crear_capas_boyas
+from .ciclones import crear_capas_ciclones
 from .encuadre import vista_inicial
 from .fondo import LETRA, estilo_mapa
 from .instantes import CAMPOS_TARJETA, HTML_TARJETA_ESTACION
@@ -68,6 +71,7 @@ COLUMNAS_VARIABLE = {
 HTML_TARJETA_RAYO = leer_web("tarjeta_rayo.html")
 HTML_TARJETAS = (
     '<div style="display:block;display:{e};">' + HTML_TARJETA_ESTACION + "</div>" + HTML_TARJETA_RAYO
+    + HTML_TARJETA_AVISO
 )
 
 
@@ -103,7 +107,7 @@ def construir_mapa_base():
 
 
 def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
-                   mostrar_tarjetas_mapa, url_radar, rayos=None):
+                   mostrar_tarjetas_mapa, url_radar, rayos=None, avisos=None, ciclones=None, boyas=None):
     """Monta el pdk.Deck de la hora y la variable elegidas."""
     col_color, col_texto, col_vis = COLUMNAS_VARIABLE[variable_elegida]
 
@@ -240,6 +244,10 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
             )
         )
 
+    # Encima del radar, para que se vea el color, y debajo de rayos y estaciones.
+    if avisos:
+        lista_capas.extend(crear_capas_avisos(avisos))
+
     # Debajo de las estaciones: no tapan los símbolos ni les quitan el cursor.
     hay_rayos = rayos is not None and not rayos.empty
     if hay_rayos:
@@ -329,13 +337,22 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
     )
     lista_capas.append(capa_iconos)
 
+    if boyas:
+        lista_capas.extend(crear_capas_boyas(
+            boyas, st.session_state["zoom_mapa"], aligerar,
+            PIXELES_ICONO_LEJOS, PIXELES_ICONO_CERCA, ZOOM_ICONO_GRANDE))
+
+    # Encima de todo: son pocos y es lo que se busca al encender la capa.
+    if ciclones:
+        lista_capas.extend(crear_capas_ciclones(ciclones))
+
     deck = pdk.Deck(
         layers=lista_capas,
         initial_view_state=view_state,
         views=vistas_mapa(),
         map_style=estilo_mapa(),
         tooltip=({
-            "html": HTML_TARJETAS if mostrar_tarjetas_mapa else HTML_TARJETA_RAYO,
+            "html": HTML_TARJETAS if mostrar_tarjetas_mapa else HTML_TARJETA_RAYO + HTML_TARJETA_AVISO,
             "style": {
                 "backgroundColor": "rgba(30,36,46,0.88)",
                 "color": "#FFFFFF",
@@ -350,6 +367,6 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
                 "backgroundColor": "transparent", "padding": "0px",
                 "border": "none", "boxShadow": "none",
             },
-        } if mostrar_tarjetas_mapa or hay_rayos else None),
+        } if mostrar_tarjetas_mapa or hay_rayos or avisos or ciclones or boyas else None),
     )
     return deck

@@ -3,16 +3,19 @@
 import json
 import os
 import shutil
-from pathlib import Path
+from datetime import datetime, timezone
 
 import streamlit as st
 import streamlit.components.v1 as components
 
-from .cache import CARPETA_COMPONENTE, NOMBRE_COMPONENTE
+from .boyas_descarga import CON_PUERTOS_DEL_ESTADO
+from .cabecera import VERSION
+from .cache import CARPETA_COMPONENTE, NOMBRE_COMPONENTE, obtener_icono_base64
 from .estado import OPCIONES_VARIABLES, nombre_variable
 from .leyendas import html_leyenda
+from .luna import luna_del_lugar, poner_luna
 from .paneles import CLAVES_VARIABLES
-from .rutas import CARPETA_WEB, RAIZ, leer_web
+from .rutas import CARPETA_WEB, leer_web
 from .paises import PAISES_MAPA
 
 
@@ -55,24 +58,29 @@ def inicializar_componente_teclado():
     return components.declare_component(NOMBRE_COMPONENTE, path=ruta_dir)
 
 
-PREF_BIENVENIDA_PATH = Path(RAIZ) / ".bienvenida_prefs_v2.json"
-
-
-def _bienvenida_oculta():
-    """Respeta la preferencia en disco de versiones anteriores, si existe."""
-    try:
-        datos = json.loads(PREF_BIENVENIDA_PATH.read_text(encoding="utf-8"))
-        return bool(datos.get("ocultar_bienvenida", False))
-    except (OSError, ValueError, AttributeError):
-        return False
+ICONOS_GUIA = ("sol.svg", "sol_nubes.svg", "tsra.svg", "sn.svg", "luna.svg")  # la luna, la última
+LATITUD_LUNA_GUIA = 40
 
 
 def mostrar_bienvenida_inicial():
-    """Abre la guía una vez por sesión, flotando sobre el visor y sin rerun al cerrarla.
+    """Guía flotante con el uso y las fuentes, y botón «Guía y fuentes» para reabrirla.
 
-    «No volver a mostrar» se guarda en el navegador (localStorage).
+    Se envía en cada ejecución para que el botón siga vivo; la guía solo se abre sola al
+    cargar la página. «No mostrar al abrir» se guarda en el navegador (localStorage).
+    Los avisos oficiales, los ciclones y las boyas se citan solo si el visor los lleva.
     """
-    if st.session_state.get("bienvenida_mostrada") or _bienvenida_oculta():
-        return
-    st.session_state["bienvenida_mostrada"] = True
-    components.html(leer_web("bienvenida.html"), height=1, width=1, scrolling=False)
+    ahora = datetime.now(timezone.utc)
+    iconos = [obtener_icono_base64(nombre) for nombre in ICONOS_GUIA]
+    # La misma luna que el mapa, con la fase de hoy y como se ve desde España.
+    iconos[-1] = poner_luna(iconos[-1], *luna_del_lugar(ahora, LATITUD_LUNA_GUIA))
+    datos = {
+        "version": VERSION,
+        "anio": ahora.year,
+        "avisos": (CARPETA_WEB.parent / "avisos.py").is_file(),
+        "boyas": (CARPETA_WEB.parent / "boyas.py").is_file(),
+        "puertos": CON_PUERTOS_DEL_ESTADO,
+        "ciclones": (CARPETA_WEB.parent / "ciclones.py").is_file(),
+        "iconos": iconos,
+    }
+    html = leer_web("bienvenida.html").replace("__GUIA_DATOS__", json.dumps(datos, ensure_ascii=False))
+    components.html(html, height=1, width=1, scrolling=False)

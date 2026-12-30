@@ -34,6 +34,9 @@ def inicializar_estado(tiempos_disponibles, indice_30m):
         st.session_state.setdefault("mostrar_radar_mapa", True)
     st.session_state.setdefault("mostrar_rayos_mapa", True)
     st.session_state.setdefault("mostrar_satelite_mapa", False)
+    st.session_state.setdefault("mostrar_avisos_mapa", False)
+    st.session_state.setdefault("mostrar_ciclones_mapa", False)
+    st.session_state.setdefault("mostrar_boyas_mapa", False)
     if "lat_centro" not in st.session_state:
         for clave, valor in zip(("lat_centro", "lon_centro", "zoom_mapa"), vista_inicial()):
             st.session_state[clave] = valor
