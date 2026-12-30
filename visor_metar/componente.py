@@ -19,22 +19,35 @@ from .rutas import CARPETA_WEB, leer_web
 from .paises import PAISES_MAPA
 
 
-@st.cache_resource
+NAVEGADOR = CARPETA_WEB.parent / "navegador.txt"
+PIEZAS = ("bucle_radar.js", "satelite.js", "satelite_hilo.js", "aligerado.js", "contorno.js", "estaciones.js")
+
+
+def leer_navegador():
+    """El HUD con su JavaScript dentro.
+
+    Todo viaja en navegador.txt: un solo archivo, y .txt porque los .js no siempre se pueden
+    descargar. Se escribe en web/hud.html y web/*.js, y lo crea herramientas/preparar_entrega.py.
+    """
+    trozos = NAVEGADOR.read_text(encoding="utf-8").split("\n=====> ")[1:]
+    partes = dict(trozo.split("\n", 1) for trozo in trozos)
+    html = partes["hud.html"]
+    for nombre in PIEZAS:
+        html = html.replace(f"/*__{nombre[:-3].upper()}_JS__*/", partes[nombre])
+    return html
+
+
 def inicializar_componente_teclado():
+    # Con la fecha del archivo: si se cambia con la app en marcha, se vuelve a leer sin reiniciar.
+    return _crear_componente(NAVEGADOR.stat().st_mtime_ns)
+
+
+@st.cache_resource(max_entries=2)
+def _crear_componente(fecha_archivo):
     ruta_dir = CARPETA_COMPONENTE
     os.makedirs(ruta_dir, exist_ok=True)
     archivo_html = os.path.join(ruta_dir, "index.html")
-    html_componente_actual = leer_web("hud.html").replace(
-        "/*__BUCLE_RADAR_JS__*/", leer_web("bucle_radar.js")
-    ).replace(
-        "/*__SATELITE_JS__*/", leer_web("satelite.js")
-    ).replace(
-        "/*__SATELITE_HILO_JS__*/", leer_web("satelite_hilo.js")
-    ).replace(
-        "/*__ALIGERADO_JS__*/", leer_web("aligerado.js")
-    ).replace(
-        "/*__CONTORNO_JS__*/", leer_web("contorno.js")
-    ).replace(
+    html_componente_actual = leer_navegador().replace(
         "__LEYENDAS_JSON__", json.dumps({v: html_leyenda(v) for v in OPCIONES_VARIABLES}, ensure_ascii=False)
     ).replace(
         "__NOMBRES_JSON__",

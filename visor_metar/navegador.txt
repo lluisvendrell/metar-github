@@ -1,0 +1,2783 @@
+HUD y JavaScript del mapa, juntos. No editar: se escribe en web/.
+
+=====> hud.html
+<!doctype html>
+<html><head><meta charset="utf-8"></head><body>
+<script>
+(function () {
+  const parentWindow = window.parent;
+/*__BUCLE_RADAR_JS__*/
+/*__SATELITE_JS__*/
+/*__SATELITE_HILO_JS__*/
+/*__ALIGERADO_JS__*/
+/*__CONTORNO_JS__*/
+/*__ESTACIONES_JS__*/
+  // Cada ejecución del componente Streamlit tiene una instancia nueva.
+  // El HUD vive en el documento padre, así que debe reconstruirse cuando
+  // cambia la instancia para no conservar handlers ligados a un iframe antiguo.
+  const idInstanciaHud = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const bucleRadar = crearBucleRadar(parentWindow, idInstanciaHud);
+  const satelite = crearSatelite(parentWindow, bucleRadar);
+  // Antes que el aligerado, que pone el zoom en las capas que salen de aquí.
+  const estaciones = crearEstaciones(parentWindow, bucleRadar, () => {
+    secuenciaEvento += 1;
+    enviar({ tecla: "SinPaquetes", instante: Date.now(), secuencia: secuenciaEvento });
+  });
+  const aligerado = crearAligerado(bucleRadar);
+  // Pantalla de teléfono, de pie o tumbado: la misma condición que en estilos.css.
+  const esMovil = () => parentWindow.matchMedia(
+    "(max-width: 760px), (max-height: 500px) and (pointer: coarse)").matches;
+  let ultimoEvento = 0;
+  let secuenciaEvento = 0;
+  let ultimaSecuenciaAck = 0;
+  let ultimoEnvio = 0;
+  // Se instala en la página, no en este iframe: Streamlit puede sustituirlo justo al elegir
+  // un país, y la animación se quedaría congelada. La llama el iframe de animaciones.py.
+  const guionContorno = parentWindow.document.createElement("script");
+  guionContorno.textContent =
+    `window.metarContorno = (${crearContorno})(window, (${crearBucleRadar})(window, "contorno").buscarDeck);`;
+  parentWindow.document.head.appendChild(guionContorno);
+  guionContorno.remove();
+
+  // Python necesita el tamaño del mapa para que el país elegido quepa entero.
+  let pantallaEnviada = "";
+  function medirPantalla() {
+    const mapa = parentWindow.document.querySelector('[data-testid="stDeckGlJsonChart"]');
+    const caja = mapa && mapa.getBoundingClientRect();
+    return caja && caja.width ? [Math.round(caja.width), Math.round(caja.height)] : null;
+  }
+
+  // Hasta dónde llega el panel lateral, que flota sobre el mapa; 0 si está plegado.
+  // En el móvil no cuenta: se cierra al elegir un sitio.
+  function bordePanel() {
+    if (esMovil()) return 0;
+    const panel = parentWindow.document.querySelector('[data-testid="stSidebar"]');
+    if (!panel || panelPlegado(panel)) return 0;
+    return Math.round(panel.getBoundingClientRect().right);
+  }
+
+  function enviar(valor) {
+    valor.pantalla = medirPantalla();
+    valor.panel_tapa = bordePanel();
+    pantallaEnviada = String([valor.pantalla, valor.panel_tapa]);
+    ultimoEnvio = Date.now();
+    if (valor.indice_tiempo !== undefined) valor.base_tiempo_ms = baseTiempoMsActual;
+    parentWindow.postMessage({
+      isStreamlitMessage: true,
+      type: "streamlit:setComponentValue",
+      value: valor
+    }, "*");
+  }
+  function listo() {
+    parentWindow.postMessage({
+      isStreamlitMessage: true,
+      type: "streamlit:componentReady",
+      apiVersion: 1
+    }, "*");
+  }
+  function iluminarBotonTiempo(tecla) {
+    const btn = parentWindow.document.querySelector(`#metar-linea-tiempo [data-tiempo="${tecla}"]`);
+    if (!btn) return;
+    clearTimeout(btn._flashTimeout);
+    btn.setAttribute("data-pulsado", "");
+    btn._flashTimeout = setTimeout(() => btn.removeAttribute("data-pulsado"), 180);
+  }
+
+  let timerTeclaTiempo = null;
+  function formatearHoraYDesfaseLocal(idx) {
+    if (!baseTiempoMsActual) return;
+    const tMs = baseTiempoMsActual + idx * 1800000;
+    const d = new Date(tMs);
+    const dd = String(d.getUTCDate()).padStart(2, "0");
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const hh = String(d.getUTCHours()).padStart(2, "0");
+    const mi = String(d.getUTCMinutes()).padStart(2, "0");
+    horaTextoActual = `${dd}/${mm} · ${hh}:${mi} UTC`;
+    const maxIdx = Math.max(0, totalTiemposActual - 1);
+    const mins = Math.max(0, (maxIdx - idx) * 30);
+    if (mins === 0) {
+      desfaseTextoActual = "Más reciente";
+      esUltimoActual = true;
+    } else {
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      desfaseTextoActual = "hace " + [h ? `${h} h` : "", m ? `${m} min` : ""].filter(Boolean).join(" ");
+      esUltimoActual = false;
+    }
+  }
+
+  const ATAJOS_VARIABLES_DIRECTOS = {
+    "KeyS": "Símbolos",
+    "KeyT": "Temperatura",
+    "KeyD": "Temp 24h",
+    "KeyP": "Presión",
+    "KeyV": "Visibilidad",
+    "KeyH": "Humedad",
+    "KeyW": "Viento"
+  };
+
+  function normalizarTeclaNavegacion(evento) {
+    if (evento.ctrlKey || evento.metaKey || evento.altKey) return null;
+    if (evento.key === "5" || evento.code === "Digit5" || evento.code === "Numpad5") return "5";
+    if (evento.key === "8" || evento.code === "Digit8" || evento.code === "Numpad8") return "ArrowUp";
+    if (evento.key === "2" || evento.code === "Digit2" || evento.code === "Numpad2") return "ArrowDown";
+    if (evento.key === "4" || evento.code === "Digit4" || evento.code === "Numpad4") return "ArrowLeft";
+    if (evento.key === "6" || evento.code === "Digit6" || evento.code === "Numpad6") return "ArrowRight";
+    if (ATAJOS_VARIABLES_DIRECTOS[evento.code]) return ATAJOS_VARIABLES_DIRECTOS[evento.code];
+    const letra = String(evento.key || "").toUpperCase();
+    if (letra === "S") return "Símbolos";
+    if (letra === "T") return "Temperatura";
+    if (letra === "D") return "Temp 24h";
+    if (letra === "P") return "Presión";
+    if (letra === "V") return "Visibilidad";
+    if (letra === "H") return "Humedad";
+    if (letra === "W") return "Viento";
+    return evento.key;
+  }
+
+  function manejarTecla(evento) {
+    const teclaNormalizada = normalizarTeclaNavegacion(evento);
+    const esVariableDirecta = VARIABLES_PANEL.includes(teclaNormalizada);
+    if (!esVariableDirecta && !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "5"].includes(teclaNormalizada)) return;
+    const objetivo = evento.target;
+    const etiqueta = (objetivo && objetivo.tagName || "").toLowerCase();
+    const tipoInput = (objetivo && objetivo.type || "").toLowerCase();
+    // Solo se cede el teclado donde se escribe; un interruptor o un botón con
+    // el foco no debe desactivar los atajos.
+    const inputSinTexto = ["range", "checkbox", "radio", "button"].includes(tipoInput);
+    if ((etiqueta === "input" && !inputSinTexto) || etiqueta === "textarea" ||
+        (objetivo && objetivo.isContentEditable)) return;
+    if (parentWindow.document && parentWindow.document.activeElement && typeof parentWindow.document.activeElement.blur === "function") {
+      parentWindow.document.activeElement.blur();
+    }
+    if (objetivo && typeof objetivo.blur === "function") {
+      objetivo.blur();
+    }
+    const ahora = Date.now();
+    if (ahora - ultimoEvento < 45) return;
+    ultimoEvento = ahora;
+    secuenciaEvento += 1;
+    evento.preventDefault();
+    evento.stopPropagation();
+    evento.stopImmediatePropagation();
+    let variableDestino = variableActivaActual;
+    if (teclaNormalizada === "ArrowLeft" || teclaNormalizada === "ArrowRight") {
+      iluminarBotonTiempo(teclaNormalizada);
+      const deltaT = teclaNormalizada === "ArrowLeft" ? -1 : 1;
+      indiceTiempoActual = Math.max(0, Math.min(totalTiemposActual - 1, indiceTiempoActual + deltaT));
+      formatearHoraYDesfaseLocal(indiceTiempoActual);
+      actualizarContenidoHud();
+      if (timerTeclaTiempo) clearTimeout(timerTeclaTiempo);
+      const seqEnvio = secuenciaEvento;
+      const idxDestino = indiceTiempoActual;
+      timerTeclaTiempo = setTimeout(() => {
+        enviar({
+          tecla: "SliderTiempo",
+          indice_tiempo: idxDestino,
+          variable_destino: variableDestino,
+          instante: Date.now(),
+          secuencia: seqEnvio
+        });
+      }, estaciones.activo() ? 150 : 35);  // el mapa ya ha cambiado: Python puede esperar a la última
+      return;
+    } else if (teclaNormalizada === "5") {
+      iluminarBotonTiempo("5");
+      indiceTiempoActual = Math.max(0, totalTiemposActual - 1);
+      formatearHoraYDesfaseLocal(indiceTiempoActual);
+      actualizarContenidoHud();
+    } else if (esVariableDirecta) {
+      variableDestino = teclaNormalizada;
+      variableActivaActual = variableDestino;
+      ultimaLeyendaPintada = null;
+      actualizarContenidoHud();
+    } else if (teclaNormalizada === "ArrowUp" || teclaNormalizada === "ArrowDown") {
+      const idxActual = Math.max(0, VARIABLES_PANEL.indexOf(variableActivaActual));
+      const delta = teclaNormalizada === "ArrowUp" ? -1 : 1;
+      const idxNuevo = (idxActual + delta + VARIABLES_PANEL.length) % VARIABLES_PANEL.length;
+      variableDestino = VARIABLES_PANEL[idxNuevo];
+      variableActivaActual = variableDestino;
+      ultimaLeyendaPintada = null;
+      actualizarContenidoHud();
+    }
+    enviar({
+      tecla: teclaNormalizada,
+      variable_destino: variableDestino,
+      instante: ahora,
+      secuencia: secuenciaEvento
+    });
+  }
+  const VARIABLES_PANEL = [
+    "Símbolos", "Temperatura", "Temp 24h",
+    "Presión", "Visibilidad", "Humedad", "Viento"
+  ];
+  const ICONOS_VARIABLES_SVG = {
+    "Símbolos": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
+    "Temperatura": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/><path d="M15 6h4"/><path d="M15 10h3"/><path d="M15 14h4"/></svg>',
+    "Temp 24h": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/><path d="m15 9 3-3 3 3"/><path d="M18 6v11"/></svg>',
+    "Presión": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v7"/><path d="m9 6 3 3 3-3"/><path d="M4 12h16"/><path d="M12 22v-7"/><path d="m9 18 3-3 3 3"/></svg>',
+    "Visibilidad": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
+    "Humedad": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>',
+    "Viento": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>'
+  };
+  let variableActivaActual = "Símbolos";
+  let mostrarEtiquetasActual = false;
+  let horaTextoActual = "";
+  let desfaseTextoActual = "Más reciente";
+  let esUltimoActual = true;
+  let indiceTiempoActual = 72;
+  let totalTiemposActual = 73;
+  let baseTiempoMsActual = 0;
+  let cobertura = { radar: [], rayos: [], texto: "" };
+  let arrastrandoSliderHud = false;
+  let ultimaLeyendaPintada = null;
+  let actualizandoDomHud = false;
+
+  function actualizarDeslizador(doc) {
+    const slider = doc.getElementById("metar-hud-slider");
+    if (!slider) return;
+    const maxIdx = Math.max(1, totalTiemposActual - 1);
+    const idx = Math.max(0, Math.min(maxIdx, Number(indiceTiempoActual)));
+    slider.max = String(maxIdx);
+    if (!arrastrandoSliderHud) slider.value = String(idx);
+    slider.style.setProperty("--avance", `${(idx / maxIdx) * 100}%`);
+
+    const inicio = doc.getElementById("metar-hud-inicio");
+    if (baseTiempoMsActual && inicio) {
+      const [fecha, hora] = new Date(baseTiempoMsActual).toISOString().split("T");
+      const texto = `${fecha.slice(8)}/${fecha.slice(5, 7)} ${hora.slice(0, 5)}`;
+      if (inicio.textContent !== texto) inicio.textContent = texto;
+    }
+    pintarCobertura(doc, "metar-hud-horas-radar", cobertura.radar);
+    pintarCobertura(doc, "metar-hud-horas-rayos", cobertura.rayos);
+    pintarHorasSatelite(doc);
+  }
+
+  // Dependen del centro del mapa: también se llama al moverlo.
+  function pintarHorasSatelite(doc) {
+    const lineas = doc.getElementById("metar-hud-cobertura");
+    if (!lineas) return;
+    const deSatelite = satelite.horasConImagen();
+    pintarCobertura(doc, "metar-hud-horas-satelite", deSatelite ? deSatelite.tramos : []);
+    const texto = deSatelite ? `${cobertura.texto}\n${deSatelite.texto}` : cobertura.texto;
+    if (lineas.title !== texto) lineas.title = texto;
+    lineas.toggleAttribute("data-satelite", Boolean(deSatelite));
+  }
+
+  // Un trazo por cada rato con datos, [desde, hasta, zonas] en segundos UTC. Los huecos quedan vacíos.
+  function pintarCobertura(doc, id, tramos) {
+    const linea = doc.getElementById(id);
+    if (!linea) return;
+    const duracion = Math.max(1, totalTiemposActual - 1) * 1800;
+    const enEje = (seg) => Math.max(0, Math.min(1, (seg - baseTiempoMsActual / 1000) / duracion)) * 100;
+    const firma = JSON.stringify([tramos, baseTiempoMsActual, totalTiemposActual]);
+    if (linea.dataset.firma === firma) return;
+    linea.dataset.firma = firma;
+    linea.replaceChildren(...tramos.filter(([desde, hasta]) =>
+      hasta >= baseTiempoMsActual / 1000 && desde <= baseTiempoMsActual / 1000 + duracion
+    ).map(([desde, hasta, zonas]) => {
+      const trazo = doc.createElement("i");
+      trazo.style.left = `${enEje(desde)}%`;
+      trazo.style.width = `${enEje(hasta) - enEje(desde)}%`;
+      if (zonas === 1) trazo.setAttribute("data-parcial", "");
+      return trazo;
+    }));
+  }
+
+  const LEYENDAS_HUD = __LEYENDAS_JSON__;          // variable -> HTML (leyendas.py)
+  const NOMBRES_VARIABLES = __NOMBRES_JSON__;      // variable -> [clave del botón, nombre en pantalla] (estado.py, paneles.py)
+
+  function marcar(el, atributo, valor) {
+    // Solo si cambia: el panel tiene un observador.
+    if (el.getAttribute(atributo) !== valor) el.setAttribute(atributo, valor);
+  }
+
+  function pintarBotonActivo(nombreActivo) {
+    if (!nombreActivo) return;
+    try {
+      const doc = parentWindow.document;
+      VARIABLES_PANEL.forEach((texto) => {
+        const btn = doc.querySelector(`.st-key-${NOMBRES_VARIABLES[texto][0]} button`);
+        if (!btn) return;
+        const etiqueta = btn.querySelector("p") || btn;
+        if (!etiqueta.querySelector(".metar-var-svg")) {
+          const icono = doc.createElement("span");
+          icono.className = "metar-var-svg";
+          icono.innerHTML = ICONOS_VARIABLES_SVG[texto];
+          etiqueta.insertBefore(icono, etiqueta.firstChild);
+        }
+        marcar(btn, "data-activa", String(texto === nombreActivo));
+      });
+      doc.querySelectorAll("[data-metar-hud-var]").forEach((el) => {
+        const activa = el.getAttribute("data-metar-hud-var") === nombreActivo;
+        const cambia = activa && el.getAttribute("data-activa") !== "true";
+        marcar(el, "data-activa", String(activa));
+        // En el móvil la lista es una tira que se desliza: la elegida, a la vista.
+        if (cambia && esMovil()) {
+          const tira = el.parentElement;
+          tira.scrollTo({ left: el.offsetLeft - (tira.clientWidth - el.offsetWidth) / 2, behavior: "smooth" });
+        }
+      });
+      actualizarDeslizador(doc);
+      bucleRadar.actualizarControles();
+    } catch (e) { console.debug("[visor METAR]", e); }
+  }
+
+  function actualizarContenidoHud() {
+    if (actualizandoDomHud) return;
+    actualizandoDomHud = true;
+    try {
+      const doc = parentWindow.document;
+      const elHora = doc.getElementById("metar-hud-hora");
+      const elDesfase = doc.getElementById("metar-hud-desfase");
+      const elLeyenda = doc.getElementById("metar-hud-leyenda");
+      bucleRadar.alCambiarHora(Number(indiceTiempoActual));
+      estaciones.elegir(baseTiempoMsActual / 1000 + Number(indiceTiempoActual) * 1800,
+        variableActivaActual, mostrarEtiquetasActual);
+      const checkEtiquetasHud = doc.getElementById("metar-hud-check-etiquetas");
+      if (checkEtiquetasHud && checkEtiquetasHud.checked !== mostrarEtiquetasActual) {
+        checkEtiquetasHud.checked = mostrarEtiquetasActual;
+      }
+      if (elHora && horaTextoActual && elHora.textContent !== horaTextoActual) {
+        elHora.textContent = horaTextoActual;
+      }
+      if (elDesfase) {
+        if (elDesfase.textContent !== desfaseTextoActual) elDesfase.textContent = desfaseTextoActual;
+        marcar(elDesfase, "data-ultimo", String(esUltimoActual));
+      }
+      if (elLeyenda && variableActivaActual && ultimaLeyendaPintada !== variableActivaActual) {
+        ultimaLeyendaPintada = variableActivaActual;
+        elLeyenda.innerHTML = LEYENDAS_HUD[variableActivaActual];
+      }
+      pintarBotonActivo(variableActivaActual);
+    } catch (e) { console.debug("[visor METAR]", e); } finally {
+      actualizandoDomHud = false;
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.data && event.data.type === "streamlit:render") {
+      const args = event.data.args || {};
+      const seqAck = Number(args.secuencia_procesada || 0);
+      if (seqAck > ultimaSecuenciaAck) {
+        ultimaSecuenciaAck = seqAck;
+      }
+      if (
+        seqAck >= secuenciaEvento &&
+        args.variable_activa &&
+        VARIABLES_PANEL.includes(args.variable_activa)
+      ) {
+        variableActivaActual = args.variable_activa;
+      }
+      if (seqAck >= secuenciaEvento && args.mostrar_etiquetas !== undefined) {
+        mostrarEtiquetasActual = Boolean(args.mostrar_etiquetas);
+      }
+      // Si hay una pulsación más reciente en camino, se conserva la hora que ya se ve.
+      if (seqAck >= secuenciaEvento && !arrastrandoSliderHud) {
+        if (args.hora_texto !== undefined) horaTextoActual = args.hora_texto;
+        if (args.desfase_texto !== undefined) desfaseTextoActual = args.desfase_texto;
+        if (args.es_ultimo !== undefined) esUltimoActual = Boolean(args.es_ultimo);
+      }
+      if (args.total_tiempos !== undefined) totalTiemposActual = Math.max(2, Number(args.total_tiempos));
+      if (args.base_tiempo_ms !== undefined) baseTiempoMsActual = Number(args.base_tiempo_ms);
+      if (args.secuencia_recibida !== undefined) secuenciaRecibida = Number(args.secuencia_recibida);
+      if (args.zona_cargada !== undefined) zonaCargada = args.zona_cargada;
+      if (args.cobertura) cobertura = args.cobertura;
+      estaciones.configurar(args.paquetes || null);
+      if (args.satelite !== undefined) satelite.configurar(args.satelite);
+      if (args.bucle_radar !== undefined) {
+        bucleRadar.configurar(args.bucle_radar);
+      }
+      if (!arrastrandoSliderHud && seqAck >= secuenciaEvento && args.indice_tiempo !== undefined) {
+        indiceTiempoActual = Number(args.indice_tiempo);
+      }
+      actualizarContenidoHud();
+      parentWindow.requestAnimationFrame(actualizarContenidoHud);
+      setTimeout(() => pintarBotonActivo(variableActivaActual), 50);
+    }
+  });
+
+  // El buscador del panel es de Python y no pasa por aquí: al empezar a usarlo se manda el tamaño.
+  parentWindow.document.addEventListener("focusin", (ev) => {
+    if (!window.frameElement || !window.frameElement.isConnected) return;
+    if (!ev.target.closest || !ev.target.closest('[data-testid="stSidebar"] [data-testid="stTextInput"]')) return;
+    if (String([medirPantalla(), bordePanel()]) === pantallaEnviada) return;
+    secuenciaEvento += 1;
+    enviar({ tecla: "MedirPantalla", instante: Date.now(), secuencia: secuenciaEvento });
+  });
+
+  // ---- Carga por zona ----
+  // Python lee solo las estaciones de una zona. Cuando el mapa se queda quieto fuera de
+  // ella (al arrastrar o alejar), se le pide la zona visible.
+  const RADIO_DEDO = 14;      // px
+  let zonaCargada = null;     // [lat_min, lat_max, lon_min, lon_max, es_global]
+  let deckZona = null;
+  let vistaAnterior = "";
+  let vistaDesde = 0;
+  let vistaPedida = "";
+  let pedidaEn = 0;
+  let secuenciaPedida = 0;
+  let secuenciaRecibida = 0;  // último evento que Python ha leído, aunque aún no lo haya aplicado
+
+  function mostrarAvisoZona(visible) {
+    const doc = parentWindow.document;
+    let aviso = doc.getElementById("metar-aviso-zona");
+    if (!visible) {
+      if (aviso) aviso.remove();
+      return;
+    }
+    if (aviso) return;
+    aviso = doc.createElement("div");
+    aviso.id = "metar-aviso-zona";
+    aviso.setAttribute("role", "status");
+    aviso.textContent = "Cargando estaciones…";
+    doc.body.appendChild(aviso);
+  }
+
+  function vistaDentroDeZona([oeste, sur, este, norte]) {
+    const [latMin, latMax, lonMin, lonMax, global] = zonaCargada;
+    if (global) return true;
+    if (Math.max(sur, -85) < latMin || Math.min(norte, 85) > latMax) return false;
+    return [-360, 0, 360].some((g) => oeste + g >= lonMin && este + g <= lonMax);
+  }
+
+  function vigilarZona() {
+    if (!zonaCargada) return;
+    const ahora = Date.now();
+    if (!deckZona || !deckZona.layerManager || !deckZona.canvas || !deckZona.canvas.isConnected) {
+      deckZona = bucleRadar.buscarDeck();
+    }
+    const vista = deckZona && deckZona.getViewports()[0];
+    if (!vista) return;
+    const limites = vista.getBounds();
+    const firma = limites.map((v) => v.toFixed(3)).join();
+    if (firma !== vistaAnterior) {
+      vistaAnterior = firma;
+      vistaDesde = ahora;
+      return;
+    }
+    if (ahora - vistaDesde < 400) return;
+    // El dedo es menos preciso que el ratón: también vale tocar cerca del símbolo.
+    if (esMovil() && deckZona.deckPicker && deckZona.props.pickingRadius !== RADIO_DEDO) {
+      deckZona.setProps({ pickingRadius: RADIO_DEDO });
+    }
+    const enNavegador = estaciones.activo();  // ya están las de todo el mundo
+    if (vistaDentroDeZona(limites) || (enNavegador && !estaciones.seguirZona())) return mostrarAvisoZona(false);
+    mostrarAvisoZona(!enNavegador);
+    // Un envío nuevo sustituye al anterior: no pisar una tecla que Python aún no ha leído.
+    if (secuenciaRecibida < secuenciaEvento && ahora - ultimoEnvio < 5000) return;
+    // Si otra tecla sustituyó a la petición, Python ya ha respondido sin cambiar de zona:
+    // se repite pronto. Si aún no ha respondido, puede seguir cargando.
+    const respondida = secuenciaRecibida >= secuenciaPedida;
+    if (firma === vistaPedida && ahora - pedidaEn < (respondida ? 1500 : 20000)) return;
+    vistaPedida = firma;
+    pedidaEn = ahora;
+    secuenciaEvento += 1;
+    secuenciaPedida = secuenciaEvento;
+    enviar({
+      tecla: "MoverMapa",
+      limites,
+      centro: [vista.latitude, vista.longitude, vista.zoom],
+      instante: ahora,
+      secuencia: secuenciaEvento
+    });
+  }
+
+  // Python comprueba las horas del satélite aparte: se le pregunta hasta que las sepa todas.
+  let horasPedidasEn = 0;
+  function vigilarHorasSatelite() {
+    pintarHorasSatelite(parentWindow.document);
+    if (!satelite.faltanHoras()) { horasPedidasEn = 0; return; }
+    const ahora = Date.now();
+    if (!horasPedidasEn) horasPedidasEn = ahora;
+    if (ahora - Math.max(horasPedidasEn, ultimoEnvio) < (satelite.conPrisa() ? 2500 : 10000)) return;
+    if (arrastrandoSliderHud || satelite.movido() || secuenciaRecibida < secuenciaEvento) return;
+    horasPedidasEn = ahora;
+    secuenciaEvento += 1;
+    enviar({ tecla: "HorasSatelite", instante: ahora, secuencia: secuenciaEvento });
+  }
+  mostrarAvisoZona(false);
+  setInterval(() => {
+    try { vigilarZona(); } catch (e) { console.debug("[visor METAR]", e); }
+    try { estaciones.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
+    try { aligerado.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
+    try { bucleRadar.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
+    try { satelite.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
+    try { vigilarHorasSatelite(); } catch (e) { console.debug("[visor METAR]", e); }
+  }, 200);
+
+  function crear(doc, etiqueta, propiedades, ...hijos) {
+    const el = Object.assign(doc.createElement(etiqueta), propiedades);
+    el.append(...hijos);
+    return el;
+  }
+
+  function soltarFoco(doc) {
+    if (doc.activeElement && typeof doc.activeElement.blur === "function") doc.activeElement.blur();
+  }
+
+  // Los paneles viven en la página, no en este iframe. Si los creó una ejecución anterior,
+  // se rehacen: sus controles escribirían a un iframe que Streamlit ya sustituyó.
+  function reutilizable(doc, id) {
+    const el = doc.getElementById(id);
+    if (el && el.getAttribute("data-hud-owner") === idInstanciaHud) return el;
+    if (el) el.remove();
+    return null;
+  }
+
+  function colocar(doc, el, id) {
+    el.id = id;
+    el.setAttribute("data-hud-owner", idInstanciaHud);
+    doc.body.appendChild(el);
+    return el;
+  }
+
+  // ---- Barra inferior: hora del mapa y bucle de radar. Siempre visible. ----
+  function construirLineaTiempo(doc) {
+    const previa = reutilizable(doc, "metar-linea-tiempo");
+    if (previa) return previa;
+
+    function irAIndice(idx, tecla) {
+      indiceTiempoActual = Math.max(0, Math.min(totalTiemposActual - 1, idx));
+      formatearHoraYDesfaseLocal(indiceTiempoActual);
+      actualizarContenidoHud();
+      secuenciaEvento += 1;
+      enviar({
+        tecla,
+        ...(tecla === "SliderTiempo" ? { indice_tiempo: indiceTiempoActual } : {}),
+        variable_destino: variableActivaActual,
+        instante: Date.now(),
+        secuencia: secuenciaEvento
+      });
+    }
+
+    function crearBotonTiempo(texto, titulo, tecla, destino) {
+      const b = crear(doc, "button", { type: "button", title: titulo });
+      // En el móvil solo se ve la flecha.
+      b.append(...texto.split(/(30 min)/).filter(Boolean).map((parte) =>
+        parte === "30 min" ? crear(doc, "span", { textContent: parte }) : parte));
+      b.setAttribute("aria-label", titulo);
+      b.setAttribute("data-tiempo", tecla);
+      b.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        soltarFoco(doc);
+        iluminarBotonTiempo(tecla);
+        irAIndice(destino(), tecla === "5" ? "5" : "SliderTiempo");
+      });
+      return b;
+    }
+
+    const slider = crear(doc, "input", {
+      id: "metar-hud-slider", className: "metar-time-range", type: "range", min: "0", step: "1",
+      max: String(Math.max(1, totalTiemposActual - 1)), title: "Hora del mapa"
+    });
+    slider.setAttribute("aria-label", "Hora del mapa");
+    slider.value = String(indiceTiempoActual);
+    slider.addEventListener("pointerdown", () => { arrastrandoSliderHud = true; });
+    slider.addEventListener("input", (ev) => {
+      // Mientras se arrastra solo cambia lo que se ve; Python recibe la hora al soltar.
+      arrastrandoSliderHud = true;
+      indiceTiempoActual = Number(ev.target.value);
+      formatearHoraYDesfaseLocal(indiceTiempoActual);
+      actualizarContenidoHud();
+    });
+    slider.addEventListener("change", (ev) => {
+      arrastrandoSliderHud = false;
+      irAIndice(Number(ev.target.value), "SliderTiempo");
+    });
+    slider.addEventListener("pointerup", () => { arrastrandoSliderHud = false; });
+
+    function marcaHoras(horas) {
+      const marca = crear(doc, "span", { textContent: `−${horas} h` });
+      marca.setAttribute("data-horas", horas);
+      marca.style.setProperty("--horas", horas);
+      return marca;
+    }
+
+    const barra = crear(doc, "div", { className: "metar-vidrio" },
+      crear(doc, "div", { className: "metar-lt-botones" },
+        crearBotonTiempo("◀ 30 min", "−30 min (←)", "ArrowLeft", () => indiceTiempoActual - 1),
+        crearBotonTiempo("Último", "Más reciente (5)", "5", () => totalTiemposActual - 1),
+        crearBotonTiempo("30 min ▶", "+30 min (→)", "ArrowRight", () => indiceTiempoActual + 1)),
+      crear(doc, "div", { className: "metar-lt-hora" },
+        crear(doc, "b", { id: "metar-hud-hora", textContent: horaTextoActual || "--/-- · --:-- UTC" }),
+        crear(doc, "span", { id: "metar-hud-desfase", textContent: desfaseTextoActual })),
+      crear(doc, "div", { className: "metar-lt-eje" },
+        slider,
+        crear(doc, "div", { id: "metar-hud-cobertura", className: "metar-lt-cobertura" },
+          crear(doc, "div", { id: "metar-hud-horas-radar" }),
+          crear(doc, "div", { id: "metar-hud-horas-rayos" }),
+          crear(doc, "div", { id: "metar-hud-horas-satelite" })),
+        crear(doc, "div", { className: "metar-lt-marcas" },
+          crear(doc, "span", { id: "metar-hud-inicio", textContent: "−36 h", title: "Hace 36 horas" }),
+          marcaHoras(24),
+          marcaHoras(12),
+          crear(doc, "span", { textContent: "Ahora" }))),
+      crear(doc, "div", { id: "metar-radar-bucle-host", title: "Radar animado" }));
+    // En el móvil la barra crece con el bucle en marcha, y la leyenda va encima.
+    new parentWindow.ResizeObserver(() => {
+      doc.body.style.setProperty("--metar-barra", `${barra.offsetHeight}px`);
+    }).observe(barra);
+    return colocar(doc, barra, "metar-linea-tiempo");
+  }
+
+  // ---- Con el panel plegado: botón para abrirlo, país, etiquetas, variables y leyenda ----
+  function construirHudFlotante(doc) {
+    const previo = reutilizable(doc, "metar-hud-colapsado");
+    if (previo) return previo;
+
+    const btnPanel = crear(doc, "button", {
+      id: "metar-reabrir-sidebar-btn", className: "metar-vidrio", type: "button",
+      textContent: "☰", title: "Abrir el panel"
+    });
+    btnPanel.setAttribute("aria-label", btnPanel.title);
+    btnPanel.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      soltarFoco(doc);
+      const abrir = doc.querySelector(
+        '[data-testid="stExpandSidebarButton"] button, button[data-testid="stExpandSidebarButton"], ' +
+        '[data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"] button, ' +
+        'header[data-testid="stHeader"] button'
+      );
+      if (abrir) abrir.click();
+      setTimeout(actualizarBotonReabrirSidebar, 80);
+      setTimeout(actualizarBotonReabrirSidebar, 250);
+    });
+
+    const selectPaisHud = doc.createElement("input");
+    selectPaisHud.id = "metar-hud-select-pais";
+    selectPaisHud.type = "text";
+    selectPaisHud.className = "metar-vidrio";
+    selectPaisHud.setAttribute("aria-label", "Ir a un país");
+    selectPaisHud.setAttribute("list", "metar-hud-lista-paises");
+    selectPaisHud.setAttribute("placeholder", "País…");
+    const listaPaisesHud = doc.createElement("datalist");
+    listaPaisesHud.id = "metar-hud-lista-paises";
+    const paisesHud = __PAISES_HUD_JSON__;
+    listaPaisesHud.innerHTML = paisesHud.map(p => `<option value="${p}"></option>`).join("");
+    const normalizarTextoPaisHud = (texto) => texto.toLocaleLowerCase()
+      .replace(/[áàä]/g, "a").replace(/[éèë]/g, "e")
+      .replace(/[íìï]/g, "i").replace(/[óòö]/g, "o")
+      .replace(/[úùü]/g, "u").replace(/ñ/g, "n")
+      .replace(/[^a-z0-9]/g, "");
+    const buscarPaisHud = (textoCrudo) => {
+      const exacto = paisesHud.find(p => p === textoCrudo);
+      if (exacto) return exacto;
+      const escrito = normalizarTextoPaisHud(textoCrudo);
+      if (!escrito) return null;
+      return (
+        paisesHud.find(p => normalizarTextoPaisHud(p) === escrito) ||
+        paisesHud.find(p => normalizarTextoPaisHud(p).startsWith(escrito)) ||
+        paisesHud.find(p => normalizarTextoPaisHud(p).includes(escrito)) ||
+        null
+      );
+    };
+    let ultimoPaisEnviadoHud = "";
+    const aplicarSeleccionPaisHud = (rawVal) => {
+      const valor = buscarPaisHud(rawVal);
+      if (!valor) return;
+      selectPaisHud.value = valor;
+      selectPaisHud.blur();
+      if (doc.activeElement && typeof doc.activeElement.blur === "function") {
+        doc.activeElement.blur();
+      }
+      if (valor === ultimoPaisEnviadoHud) return;
+      ultimoPaisEnviadoHud = valor;
+      setTimeout(() => { ultimoPaisEnviadoHud = ""; }, 400);
+      secuenciaEvento += 1;
+      enviar({
+        tecla: "CambiarPaisHud",
+        pais_seleccionado: valor,
+        instante: Date.now(),
+        secuencia: secuenciaEvento
+      });
+    };
+    selectPaisHud.addEventListener("focus", () => {
+      selectPaisHud.select();
+    });
+    selectPaisHud.addEventListener("input", (ev) => {
+      if (ev.inputType === "insertReplacementText" || !ev.inputType) {
+        aplicarSeleccionPaisHud(ev.target.value);
+      }
+    });
+    selectPaisHud.addEventListener("change", (ev) => {
+      aplicarSeleccionPaisHud(ev.target.value);
+    });
+    selectPaisHud.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        aplicarSeleccionPaisHud(selectPaisHud.value);
+      } else if (ev.key === "Escape") {
+        selectPaisHud.blur();
+      }
+    });
+
+    const checkEtiquetas = crear(doc, "input", { type: "checkbox", id: "metar-hud-check-etiquetas" });
+    checkEtiquetas.addEventListener("change", (ev) => {
+      mostrarEtiquetasActual = ev.target.checked;
+      secuenciaEvento += 1;
+      enviar({
+        tecla: "CambiarEtiquetasHud",
+        mostrar_etiquetas: ev.target.checked,
+        instante: Date.now(),
+        secuencia: secuenciaEvento
+      });
+    });
+
+    const variables = crear(doc, "div", { className: "metar-vidrio metar-hud-variables" });
+    VARIABLES_PANEL.forEach((nombreVar) => {
+      const btn = crear(doc, "button", { type: "button" });
+      btn.setAttribute("data-metar-hud-var", nombreVar);
+      btn.innerHTML = `<span class="metar-var-svg">${ICONOS_VARIABLES_SVG[nombreVar]}</span><span>${NOMBRES_VARIABLES[nombreVar][1]}</span>`;
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        soltarFoco(doc);
+        variableActivaActual = nombreVar;
+        ultimaLeyendaPintada = null;
+        actualizarContenidoHud();
+        secuenciaEvento += 1;
+        enviar({
+          tecla: nombreVar,
+          variable_destino: nombreVar,
+          instante: Date.now(),
+          secuencia: secuenciaEvento
+        });
+      });
+      variables.appendChild(btn);
+    });
+    variables.appendChild(crear(doc, "label", { className: "metar-hud-etiquetas" },
+      crear(doc, "span", { textContent: "Etiquetas" }), checkEtiquetas));
+
+    const hud = crear(doc, "div", { hidden: true },
+      crear(doc, "div", { className: "metar-hud-fila" }, btnPanel, listaPaisesHud, selectPaisHud),
+      variables);
+    reutilizable(doc, "metar-hud-leyenda");
+    colocar(doc, crear(doc, "div", { className: "metar-vidrio metar-leyenda", hidden: true }), "metar-hud-leyenda");
+    ultimaLeyendaPintada = null;
+    return colocar(doc, hud, "metar-hud-colapsado");
+  }
+
+  function panelPlegado(panel) {
+    const plegado = panel.getAttribute("data-collapsed");
+    if (plegado !== null) return plegado === "true";
+    const rect = panel.getBoundingClientRect();
+    return rect.width < 40 || rect.right <= 40;
+  }
+
+  function mostrarOcultarHud(mostrar) {
+    const doc = parentWindow.document;
+    construirLineaTiempo(doc);
+    const hud = construirHudFlotante(doc);
+    const leyenda = doc.getElementById("metar-hud-leyenda");
+    marcar(doc.body, "data-metar-panel", mostrar ? "plegado" : "abierto");
+    for (const el of [hud, leyenda]) if (el && el.hidden !== !mostrar) el.hidden = !mostrar;
+    if (mostrar) actualizarContenidoHud();
+  }
+
+  function actualizarBotonReabrirSidebar() {
+    try {
+      const panel = parentWindow.document.querySelector('[data-testid="stSidebar"]');
+      if (panel) mostrarOcultarHud(panelPlegado(panel));
+    } catch (e) { console.debug("[visor METAR]", e); }
+  }
+
+  try {
+    if (parentWindow.__metarManejarTecla) {
+      parentWindow.removeEventListener("keydown", parentWindow.__metarManejarTecla, true);
+    }
+    parentWindow.__metarManejarTecla = manejarTecla;
+    parentWindow.addEventListener("keydown", manejarTecla, true);
+    let rafPendiente = false;
+    const observer = new MutationObserver((mutations) => {
+      if (actualizandoDomHud || rafPendiente) return;
+      const soloHud = mutations.every((m) => {
+        const t = m.target;
+        return t && t.closest && (t.closest("#metar-hud-colapsado") || t.closest("#metar-hud-leyenda"));
+      });
+      if (soloHud) return;
+      rafPendiente = true;
+      parentWindow.requestAnimationFrame(() => {
+        rafPendiente = false;
+        if (variableActivaActual) pintarBotonActivo(variableActivaActual);
+        actualizarBotonReabrirSidebar();
+      });
+    });
+    const doc = parentWindow.document;
+
+    actualizarContenidoHud();
+    const sidebarNode = doc.querySelector('[data-testid="stSidebar"]');
+    if (sidebarNode) {
+      observer.observe(sidebarNode, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-collapsed", "class", "style"]
+      });
+      sidebarNode.addEventListener("transitionend", actualizarBotonReabrirSidebar);
+    }
+    doc.addEventListener("click", (ev) => {
+      const sidebarBtn = ev.target && ev.target.closest && ev.target.closest('[data-testid="stSidebar"] button');
+      if (sidebarBtn && typeof sidebarBtn.blur === "function") {
+        setTimeout(() => sidebarBtn.blur(), 30);
+      }
+      const btn = ev.target && ev.target.closest && ev.target.closest(
+        '[data-testid="stSidebarCollapseButton"] button, [data-testid="stSidebarHeader"] button, button[aria-label*="Collapse"], button[aria-label*="Close"]'
+      );
+      if (btn) {
+        setTimeout(actualizarBotonReabrirSidebar, 40);
+        setTimeout(actualizarBotonReabrirSidebar, 240);
+      }
+      // En el móvil el panel tapa el mapa: al elegir un resultado se cierra.
+      const resultado = ev.target && ev.target.closest && ev.target.closest(
+        '[class*="st-key-ir_area_busqueda_"] button, [class*="st-key-ir_estacion_busqueda_"] button'
+      );
+      if (resultado && esMovil()) {
+        setTimeout(() => {
+          const cerrar = doc.querySelector('[data-testid="stSidebarCollapseButton"] button');
+          if (cerrar) cerrar.click();
+        }, 60);
+      }
+    }, true);
+
+
+    // Deck.gl coloca la tarjeta respecto al mapa, no a la ventana: con el panel lateral
+    // abierto salía desplazada. Aquí se sitúa junto al cursor y siempre entera en pantalla.
+    (function colocarTarjetas() {
+      if (parentWindow.__metarQuitarTarjetas) parentWindow.__metarQuitarTarjetas();
+      const SEPARACION = 14, BORDE = 8;
+      let x = 0, y = 0, observada = null;
+      const observador = new parentWindow.MutationObserver(colocar);
+
+      function colocar() {
+        const tarjeta = observada;
+        if (!tarjeta || tarjeta.style.display === "none") return;
+        const ancho = tarjeta.offsetWidth, alto = tarjeta.offsetHeight;
+        let izquierda = x + SEPARACION;
+        if (izquierda + ancho > parentWindow.innerWidth - BORDE) izquierda = x - SEPARACION - ancho;
+        let arriba = Math.min(y + SEPARACION, parentWindow.innerHeight - BORDE - alto);
+        if (esMovil() && ancho > 200) {
+          // La de estación ocupa casi todo el ancho: va arriba o abajo, donde no tape lo tocado.
+          const barra = doc.getElementById("metar-linea-tiempo");
+          const suelo = barra ? barra.getBoundingClientRect().top : parentWindow.innerHeight;
+          const techo = medirTecho();
+          izquierda = (parentWindow.innerWidth - ancho) / 2;
+          if (parentWindow.innerWidth > parentWindow.innerHeight) {  // tumbado: a un lado
+            izquierda = x < parentWindow.innerWidth / 2 ? parentWindow.innerWidth - ancho - 60 : BORDE;
+            arriba = Math.max(techo + 4, suelo - 4 - alto);
+          } else {
+            arriba = y > (techo + suelo) / 2 ? techo + BORDE : suelo - BORDE - alto;
+          }
+        }
+        const estilo = {
+          left: `${Math.round(Math.max(BORDE, izquierda))}px`,
+          top: `${Math.round(Math.max(BORDE, arriba))}px`,
+          transform: "none",
+          "margin-left": "0px",
+          "margin-top": "0px"
+        };
+        // Solo si cambia: escribir siempre volvería a disparar el observador.
+        for (const [propiedad, valor] of Object.entries(estilo)) {
+          if (tarjeta.style.getPropertyValue(propiedad) !== valor) {
+            tarjeta.style.setProperty(propiedad, valor, "important");
+          }
+        }
+      }
+
+      function medirTecho() {
+        const variables = doc.querySelector(".metar-hud-variables");
+        return variables ? variables.getBoundingClientRect().bottom : 0;
+      }
+
+      function alMover(ev) {
+        x = ev.clientX;
+        y = ev.clientY;
+        const tarjeta = doc.querySelector(".deck-tooltip");
+        if (tarjeta !== observada) {
+          observador.disconnect();
+          observada = tarjeta;
+          if (tarjeta) observador.observe(tarjeta, { attributes: true, attributeFilter: ["style"], childList: true });
+        }
+        colocar();
+      }
+      doc.addEventListener("pointermove", alMover, { passive: true, capture: true });
+      doc.addEventListener("pointerdown", alMover, { passive: true, capture: true });
+      parentWindow.__metarQuitarTarjetas = () => {
+        observador.disconnect();
+        doc.removeEventListener("pointermove", alMover, { capture: true });
+        doc.removeEventListener("pointerdown", alMover, { capture: true });
+      };
+    })();
+
+    (function instalarHoverEstacion() {
+      try {
+        const doc = parentWindow.document;
+        let anillo = doc.getElementById("metar-station-hover-ring");
+        if (!anillo) {
+          anillo = doc.createElement("div");
+          anillo.id = "metar-station-hover-ring";
+          Object.assign(anillo.style, {
+            position: "fixed",
+            width: "24px",
+            height: "24px",
+            marginLeft: "-12px",
+            marginTop: "-12px",
+            borderRadius: "50%",
+            border: "2px solid #38BDF8",
+            background: "rgba(56, 189, 248, 0.16)",
+            boxShadow: "0 0 14px rgba(56, 189, 248, 0.65)",
+            pointerEvents: "none",
+            zIndex: "900",
+            opacity: "0",
+            transform: "scale(0.65)",
+            transition: "transform 130ms cubic-bezier(0.22, 1, 0.36, 1), opacity 130ms ease"
+          });
+          doc.body.appendChild(anillo);
+        }
+        let ultimoX = null, ultimoY = null;
+        function tarjetasEmergentesActivas() {
+          const control = doc.querySelector('.st-key-mostrar_tarjetas_mapa input[type="checkbox"]');
+          return Boolean(control && control.checked);
+        }
+        doc.addEventListener("pointermove", (ev) => {
+          if (ev.pointerType === "touch") return;
+          // El aro que acompaña al puntero solo se ilumina cuando las tarjetas
+          // están activadas; apagado transmite que no hay interacción de tarjeta.
+          if (!tarjetasEmergentesActivas()) {
+            anillo.style.opacity = "0";
+            anillo.style.transform = "scale(0.65)";
+            return;
+          }
+          const chart = ev.target && ev.target.closest ? ev.target.closest('[data-testid="stDeckGlJsonChart"]') : null;
+          if (!chart) {
+            anillo.style.opacity = "0";
+            anillo.style.transform = "scale(0.65)";
+            return;
+          }
+          const tooltipDeck = doc.querySelector(".deck-tooltip");
+          let tooltipVisible = false;
+          if (tooltipDeck) {
+            const stTip = parentWindow.getComputedStyle(tooltipDeck);
+            tooltipVisible = (
+              stTip.display !== "none" &&
+              stTip.visibility !== "hidden" &&
+              parseFloat(stTip.opacity || "1") > 0 &&
+              Boolean(tooltipDeck.textContent && tooltipDeck.textContent.trim())
+            );
+          }
+          // La tarjeta emergente de Deck.gl debe quedar visualmente limpia:
+          // si aparece el tooltip/tarjeta, ocultamos el aro en lugar de competir
+          // con su z-index (los contextos de apilamiento pueden ser distintos).
+          if (tooltipVisible) {
+            anillo.style.opacity = "0";
+            anillo.style.transform = "scale(0.65)";
+            return;
+          }
+          if (ultimoX !== ev.clientX || ultimoY !== ev.clientY) {
+            ultimoX = ev.clientX;
+            ultimoY = ev.clientY;
+            anillo.style.left = ev.clientX + "px";
+            anillo.style.top = ev.clientY + "px";
+          }
+          anillo.style.opacity = "1";
+          anillo.style.transform = "scale(1.55)";
+        }, { passive: true });
+      } catch (e) { console.debug("[visor METAR]", e); }
+    })();
+    pintarBotonActivo(variableActivaActual);
+    setTimeout(() => pintarBotonActivo(variableActivaActual), 100);
+    setTimeout(() => pintarBotonActivo(variableActivaActual), 350);
+    actualizarBotonReabrirSidebar();
+    listo();
+  } catch (error) {
+    listo();
+  }
+})();
+</script>
+</body></html>
+
+=====> bucle_radar.js
+  // Bucle de radar en el navegador.
+  //
+  // Python dibuja las teselas de la hora elegida (capas «radar-rainviewer-z-x-y») con el
+  // detalle de la vista inicial. Aquí se cambian por las que tocan a lo que se está viendo,
+  // al acercar, arrastrar o animar, sin volver a Python: se localiza el objeto Deck del
+  // mapa y se sustituyen esas capas. Las demás no se tocan.
+  // RainViewer admite 100 peticiones por minuto: MAX_PETICIONES deja margen. Si no caben
+  // las teselas nítidas, se usa un nivel menos y se afina cuando vuelve a haber sitio.
+  // Localizarlo depende de cómo monta Streamlit el mapa: por eso requirements.txt
+  // fija la versión. Si no se encuentra, el visor avisa y el radar sigue estático.
+  function crearBucleRadar(ventana, propietario) {
+    const doc = ventana.document;
+    const PREFIJO = "radar-rainviewer-";
+    const PASO_MS = 450;
+    const PAUSA_FINAL_MS = 1300;
+    let marcos = [];            // [{time, path}], del más antiguo al más reciente
+    let host = "";
+    let reciente = true;        // los marcos llegan hasta la última imagen
+    let estado = "parado";      // parado | reproduciendo | pausado
+    let indice = 0;
+    let turno = 0;              // cambia al parar o reiniciar: invalida cargas en curso
+    const MAX_PETICIONES = 85;  // por minuto
+    const ZOOM_MAXIMO_RADAR = 7;  // el mayor que sirve RainViewer
+    const ESPERA_VIEJAS_MS = 1500;  // una imagen de otra hora no se mantiene más que esto
+    const PASAR_HORAS_MS = 600;
+    let imagenes = null;        // Map "z-x-y" -> ImageBitmap del fotograma visible
+    let pintado = null;         // {path, z} de lo que hay en «imagenes»
+    let elegida = "";           // path de la hora elegida en el mapa; vacío, sin radar
+    let nivelBucle = null;      // {vista, z}: detalle con el que se anima esta vista
+    let deckVisto = null;
+    let vistaVista = "";
+    let vistaDesde = 0;
+    let rutaVista = "";
+    let rutaDesde = 0;
+    let conPrisa = false;       // se pasan horas seguidas: no se gastan peticiones en cada una
+    let cargandoFijo = "";
+    let reintentarEn = 0;
+    let aviso = "";
+    let indiceHora = null;
+    const descargas = new Map(); // url -> Promise<Blob|null>
+    const MAX_DESCARGAS = 600;   // al cambiar de hora se conservan; unos 15 MB
+
+    function buscarDeck() {
+      const mapa = doc.querySelector('[data-testid="stDeckGlJsonChart"]');
+      if (!mapa) return null;
+      for (const nodo of [mapa, ...mapa.querySelectorAll("*")]) {
+        const clave = Object.keys(nodo).find((k) => k.startsWith("__reactFiber$"));
+        let fibra = clave ? nodo[clave] : null;
+        for (let i = 0; fibra && i < 40; i++, fibra = fibra.return) {
+          let gancho = fibra.memoizedState;
+          for (let j = 0; gancho && typeof gancho === "object" && j < 60; j++, gancho = gancho.next) {
+            const ref = gancho.memoizedState;
+            const deck = ref && ref.current && ref.current.deck;
+            if (deck && typeof deck.setProps === "function" && deck.layerManager) return deck;
+          }
+        }
+      }
+      return null;
+    }
+
+    const esRadar = (capa) => capa && typeof capa.id === "string" && capa.id.startsWith(PREFIJO);
+    // Python deja opacity 0 en las teselas cuando no hay radar para la hora elegida.
+    const esRadarActivo = (capa) => esRadar(capa) && capa.props.opacity > 0;
+
+    let satelite = null;         // su animación (satelite.js) usa estos mismos controles
+    let conSatelite = false;     // capa de satélite encendida
+    let fuente = "radar";        // lo que maneja el botón: radar | satelite
+
+    const otrasCapas = [];       // satelite.js y aligerado.js cambian también las suyas
+
+    function transformar(capas) {
+      let lista = (capas || []).flat(Infinity);
+      for (const cambiar of otrasCapas) lista = cambiar(lista);
+      if (!imagenes) return lista.map((capa) => (esRadarActivo(capa) ? capa.clone({}) : capa));
+      let puestas = false;
+      return lista.flatMap((capa) => {
+        if (!esRadarActivo(capa)) return [capa];
+        if (puestas) return [];
+        puestas = true;
+        return [...imagenes].map(([zxy, image]) =>
+          capa.clone({ id: PREFIJO + zxy, image, bounds: limitesTesela(zxy) }));
+      });
+    }
+
+    // Intercepta setProps para que un redibujado de Streamlit o un desplazamiento
+    // del mapa no devuelvan por un instante la imagen fija.
+    function prepararDeck(conocido) {
+      const deck = conocido || buscarDeck();
+      if (!deck) return null;
+      if (deck.__metarBucle !== propietario) {
+        if (!deck.__metarSetProps) {
+          deck.__metarSetProps = deck.setProps.bind(deck);
+          deck.__metarCapas = deck.props.layers;
+          // Las que Python ya ha pedido por su cuenta también cuentan para el límite.
+          capasRadar(deck).forEach(() => peticiones().push(Date.now()));
+        }
+        deck.__metarBucle = propietario;
+        deck.setProps = (props) => {
+          if (props && props.layers) {
+            deck.__metarCapas = props.layers;
+            if (imagenes || otrasCapas.length) props = { ...props, layers: transformar(props.layers) };
+          }
+          return deck.__metarSetProps(props);
+        };
+      }
+      return deck;
+    }
+
+    function repintar() {
+      const deck = prepararDeck();
+      if (deck) deck.__metarSetProps({ layers: transformar(deck.__metarCapas) });
+    }
+
+    function capasRadar(deck) {
+      return (deck.__metarCapas || []).flat(Infinity).filter(esRadarActivo);
+    }
+
+    // ---- Teselas que tocan a la vista ----
+    function limitesTesela(zxy) {
+      const [z, x, y] = zxy.split("-").map(Number);
+      const n = 2 ** z;
+      const latitud = (fila) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * fila) / n))) * 180) / Math.PI;
+      return [(x / n) * 360 - 180, latitud(y + 1), ((x + 1) / n) * 360 - 180, latitud(y)];
+    }
+
+    const nivelIdeal = (vista) => Math.max(2, Math.min(ZOOM_MAXIMO_RADAR, Math.round(vista.zoom)));
+
+    function teselasVisibles(vista, z) {
+      const [oeste, sur, este, norte] = vista.getBounds();
+      const n = 2 ** z;
+      const columna = (lon) => Math.floor(((lon + 180) / 360) * n);
+      const fila = (lat) => {
+        const rad = (Math.max(-85.05, Math.min(85.05, lat)) * Math.PI) / 180;
+        return Math.max(0, Math.min(n - 1, Math.floor(((1 - Math.asinh(Math.tan(rad)) / Math.PI) / 2) * n)));
+      };
+      const primera = columna(oeste);
+      const ultima = Math.min(columna(este), primera + n - 1);  // sin repetir al ver el mundo entero
+      const lista = [];
+      for (let x = primera; x <= ultima; x++) {
+        for (let y = fila(norte); y <= fila(sur); y++) lista.push(`${z}-${((x % n) + n) % n}-${y}`);
+      }
+      return lista;
+    }
+
+    const direccion = (path, zxy) =>
+      `${host}${path.replace(/\/+$/, "")}/512/${zxy.split("-").join("/")}/2/1_1.png`;
+
+    // ---- Límite de peticiones. La cuenta vive en la página: sobrevive a este iframe. ----
+    function peticiones() {
+      const hace1min = Date.now() - 60000;
+      ventana.__metarPeticionesRadar = (ventana.__metarPeticionesRadar || []).filter((t) => t > hace1min);
+      return ventana.__metarPeticionesRadar;
+    }
+    const libres = () => MAX_PETICIONES - peticiones().length;
+
+    async function esperarTurno() {
+      while (libres() <= 0) await esperar(500);
+      peticiones().push(Date.now());
+    }
+
+    const faltan = (paths, teselas) =>
+      paths.reduce((n, p) => n + teselas.filter((t) => !descargas.has(direccion(p, t))).length, 0);
+
+    // El nivel más nítido que cabe en el límite, sin bajar más de dos.
+    function nivelPosible(vista, paths) {
+      const ideal = nivelIdeal(vista);
+      const minimo = Math.max(2, ideal - 2);
+      let z = ideal;
+      while (z > minimo && faltan(paths, teselasVisibles(vista, z)) > libres()) z--;
+      return z;
+    }
+
+    function descargar(url) {
+      if (!descargas.has(url)) {
+        descargas.set(url, esperarTurno()
+          .then(() => ventana.fetch(url))
+          .then((r) => (r.ok ? r.blob() : null))
+          .catch(() => null)
+          .then((blob) => { if (!blob) descargas.delete(url); return blob; }));
+      }
+      return descargas.get(url);
+    }
+
+    // Map con las teselas de una hora; «completo» indica si han llegado todas.
+    async function cargarTeselas(path, teselas) {
+      const mapa = new Map();
+      await Promise.all(teselas.map(async (zxy) => {
+        const blob = await descargar(direccion(path, zxy));
+        if (!blob) return;
+        try { mapa.set(zxy, await ventana.createImageBitmap(blob)); } catch (e) { /* tesela dañada: se omite */ }
+      }));
+      mapa.completo = mapa.size === teselas.length;
+      return mapa;
+    }
+
+    async function cargarMarco(deck, i) {
+      const vista = deck.getViewports()[0];
+      const paths = marcos.map((m) => m.path);
+      const ideal = nivelIdeal(vista);
+      const nitidas = teselasVisibles(vista, ideal);
+      const firma = nitidas.join();
+      if (!nivelBucle || nivelBucle.vista !== firma) {
+        nivelBucle = { vista: firma, z: nivelPosible(vista, paths) };
+      } else if (nivelBucle.z < ideal) {
+        // Mientras se anima, las nítidas se bajan poco a poco; se cambia cuando están todas.
+        const pendiente = paths.find((p) => faltan([p], nitidas));
+        if (!pendiente) nivelBucle.z = ideal;
+        else if (libres() >= nitidas.length + 20) nitidas.forEach((t) => descargar(direccion(pendiente, t)));
+      }
+      const mapa = await cargarTeselas(marcos[i].path, teselasVisibles(vista, nivelBucle.z));
+      mapa.pintado = { path: marcos[i].path, z: nivelBucle.z };
+      return mapa;
+    }
+
+    // ---- Radar quieto: el de la hora elegida o el del fotograma en pausa ----
+    async function mostrarFijo(vista, path) {
+      const z = nivelPosible(vista, [path]);
+      const teselas = teselasVisibles(vista, z);
+      const deOtraHora = !pintado || pintado.path !== path;
+      if (!deOtraHora && imagenes && z <= pintado.z && teselas.every((t) => imagenes.has(t))) return;
+      const mio = turno;
+      const clave = `${path}|${teselas.join()}`;
+      if (cargandoFijo === clave) return;
+      cargandoFijo = clave;
+      const vigente = () => mio === turno && cargandoFijo === clave;
+      const retirar = deOtraHora && imagenes && ventana.setTimeout(() => {
+        if (vigente()) cambiarImagenes(new Map());
+      }, ESPERA_VIEJAS_MS);
+      const cargadas = await cargarTeselas(path, teselas);
+      if (retirar) ventana.clearTimeout(retirar);
+      const sirve = vigente();
+      if (cargandoFijo === clave) cargandoFijo = "";
+      if (!sirve) return cargadas.forEach((b) => b.close());
+      if (!cargadas.completo) reintentarEn = Date.now() + 10000;
+      // Una carga a medias no sustituye a otra completa de la misma hora.
+      if (!cargadas.completo && !deOtraHora && imagenes && imagenes.size) return cargadas.forEach((b) => b.close());
+      cargadas.pintado = { path, z };
+      cambiarImagenes(cargadas);
+    }
+
+    function buscarDeckVivo() {
+      if (!deckVisto || !deckVisto.layerManager || !deckVisto.canvas || !deckVisto.canvas.isConnected) {
+        deckVisto = buscarDeck();
+      }
+      return deckVisto;
+    }
+
+    // Se llama varias veces por segundo desde hud.html.
+    function vigilar() {
+      if (estado === "reproduciendo" || !host) return;
+      if (!buscarDeckVivo()) return;
+      const path = estado === "pausado" ? (marcos[indice] || {}).path : elegida;
+      if (!path) {
+        if (imagenes && imagenes.size) cambiarImagenes(new Map());
+        return;
+      }
+      const deck = prepararDeck(deckVisto);
+      const vista = deck.getViewports()[0];
+      if (!vista) return;
+      if (!capasRadar(deck).length) {
+        // Radar apagado: al encenderlo no debe asomar una imagen antigua.
+        if (imagenes && imagenes.size) cambiarImagenes(new Map());
+        return;
+      }
+      const ahora = Date.now();
+      const firma = `${path}|${vista.getBounds().map((v) => v.toFixed(3)).join()}`;
+      if (firma !== vistaVista) {
+        vistaVista = firma;
+        vistaDesde = ahora;
+        reintentarEn = 0;
+        if (path !== rutaVista) {
+          conPrisa = ahora - rutaDesde < PASAR_HORAS_MS;
+          rutaVista = path;
+          rutaDesde = ahora;
+        }
+        // Al cambiar de hora no se espera; al mover el mapa, a que se quede quieto.
+        if (pintado && pintado.path === path) return;
+      } else if (pintado && pintado.path === path && ahora - vistaDesde < 300) return;
+      if (conPrisa && ahora - rutaDesde < PASAR_HORAS_MS) return;
+      if (ahora < reintentarEn) return;
+      mostrarFijo(vista, path);
+    }
+
+    function cambiarImagenes(nuevas) {
+      const viejas = imagenes;
+      imagenes = nuevas;
+      pintado = (nuevas && nuevas.pintado) || null;
+      repintar();
+      // La textura ya está en la GPU; se libera la memoria del fotograma anterior.
+      if (viejas) ventana.setTimeout(() => viejas.forEach((b) => b.close()), 2000);
+    }
+
+    const esperar = (ms) => new Promise((fin) => ventana.setTimeout(fin, ms));
+
+    async function reproducir() {
+      const deck = prepararDeck();
+      if (!deck) return fallar("Instala el Streamlit de requirements.txt");
+      if (marcos.length < 2 || !capasRadar(deck).length) {
+        return fallar(elegida ? "Activa el radar" : "Sin radar a esta hora");
+      }
+      const mio = ++turno;
+      // Desde parado empieza por el más antiguo; desde pausa, continúa.
+      let siguiente = estado === "pausado" ? (indice + 1) % marcos.length : 0;
+      estado = "reproduciendo";
+      aviso = "Cargando…";
+      actualizarControles();
+      cargandoFijo = "";
+      nivelBucle = null;
+      let fallos = 0;
+      let espera = 0;
+      while (mio === turno) {
+        const actual = prepararDeck();
+        if (!actual || !capasRadar(actual).length) return parar();
+        siguiente = Math.min(siguiente, marcos.length - 1);
+        const [cargadas] = await Promise.all([cargarMarco(actual, siguiente), esperar(espera)]);
+        if (mio !== turno) return cargadas.forEach((b) => b.close());
+        if (cargadas.size) {
+          fallos = 0;
+          aviso = "";
+          indice = siguiente;
+          cambiarImagenes(cargadas);
+          actualizarControles();
+        } else if (++fallos >= marcos.length) {
+          return fallar("Radar no descargado");
+        }
+        espera = siguiente === marcos.length - 1 ? PAUSA_FINAL_MS : PASO_MS;
+        siguiente = (siguiente + 1) % marcos.length;
+      }
+    }
+
+    function pausar() {
+      if (estado !== "reproduciendo") return;
+      turno++;
+      estado = imagenes ? "pausado" : "parado";
+      aviso = "";
+      actualizarControles();
+    }
+
+    function parar() {
+      turno++;
+      estado = "parado";
+      aviso = "";
+      indice = Math.max(0, marcos.length - 1);
+      cargandoFijo = "";
+      actualizarControles();
+      vigilar();  // vuelve a la imagen de la hora elegida
+    }
+
+    function fallar(texto) {
+      parar();
+      aviso = texto;
+      actualizarControles();
+      ventana.setTimeout(() => { if (aviso === texto) { aviso = ""; actualizarControles(); } }, 5000);
+    }
+
+    async function irA(i) {
+      const deck = prepararDeck();
+      if (!deck || !marcos[i] || !capasRadar(deck).length) return;
+      const mio = ++turno;
+      estado = "pausado";
+      indice = i;
+      actualizarControles();
+      const cargadas = await cargarMarco(deck, i);
+      if (mio !== turno) return cargadas.forEach((b) => b.close());
+      if (cargadas.size) cambiarImagenes(cargadas);
+      else fallar("Imagen no descargada");
+    }
+
+    // ---- Controles, en la barra inferior ----
+    function textoMarco() {
+      const marco = marcos[indice];
+      if (!marco) return "Sin radar";
+      const horaUtc = (m) => new Date(m.time * 1000).toISOString().slice(11, 16);
+      const ultimo = marcos[marcos.length - 1];
+      if (estado === "parado" && !elegida) return "Sin radar a esta hora";
+      if (estado === "parado") return reciente ? "Radar · últimas 2 h" : `Radar · hasta ${horaUtc(ultimo)}`;
+      const min = Math.round((ultimo.time - marco.time) / 60);
+      return `${horaUtc(marco)} UTC · ${min ? `−${min} min` : reciente ? "más reciente" : "hora del mapa"}`;
+    }
+
+    const control = {
+      datos: () => ({ estado, indice, total: marcos.length, listo: marcos.length >= 2, texto: textoMarco(), aviso }),
+      reproducir, pausar, parar, irA
+    };
+    const manejado = () => (fuente === "satelite" && satelite ? satelite : control);
+
+    // Solo se anima una cosa a la vez.
+    function elegirFuente(nueva) {
+      if (nueva !== fuente) {
+        if (manejado().datos().estado !== "parado") manejado().parar();
+        fuente = nueva;
+      }
+      actualizarControles();
+    }
+
+    function crearFuentes() {
+      const grupo = doc.createElement("div");
+      grupo.setAttribute("data-bucle", "fuentes");
+      grupo.setAttribute("role", "group");
+      grupo.setAttribute("aria-label", "Qué se anima");
+      for (const [clave, nombre, titulo] of [
+        ["radar", "Radar", "Animar el radar: 2 h hasta la hora del mapa"],
+        ["satelite", "Satélite", "Animar el satélite: 6 h hasta la hora del mapa"]
+      ]) {
+        const b = doc.createElement("button");
+        b.type = "button";
+        b.textContent = nombre;
+        b.title = titulo;
+        b.setAttribute("data-fuente", clave);
+        b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); elegirFuente(clave); });
+        grupo.append(b);
+      }
+      return grupo;
+    }
+
+    function crearBoton(accion, titulo) {
+      const b = doc.createElement("button");
+      b.type = "button";
+      b.setAttribute("data-bucle", accion);
+      b.title = titulo;
+      b.setAttribute("aria-label", titulo);
+      b.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const c = manejado();
+        if (accion === "parar") c.parar();
+        else if (c.datos().estado === "reproduciendo") c.pausar();
+        else c.reproducir();
+      });
+      return b;
+    }
+
+    function rellenar(caja) {
+      const texto = doc.createElement("span");
+      texto.setAttribute("data-bucle", "texto");
+      const barra = doc.createElement("input");
+      barra.type = "range";
+      barra.min = "0";
+      barra.step = "1";
+      barra.className = "metar-time-range";
+      barra.setAttribute("data-bucle", "barra");
+      barra.setAttribute("aria-label", "Imagen de la animación");
+      barra.addEventListener("input", (ev) => manejado().irA(Number(ev.target.value)));
+      const linea = doc.createElement("span");
+      linea.setAttribute("data-bucle", "aviso");
+      const columna = doc.createElement("div");
+      columna.append(crearFuentes(), texto, barra, linea);
+      caja.append(crearBoton("play", "Reproducir o pausar"),
+                  crearBoton("parar", "Detener"), columna);
+    }
+
+    function obtenerCaja(padre) {
+      let caja = doc.getElementById("metar-radar-bucle");
+      if (caja && (caja.getAttribute("data-owner") !== propietario || caja.parentElement !== padre)) {
+        caja.remove();
+        caja = null;
+      }
+      if (!caja) {
+        caja = doc.createElement("div");
+        caja.id = "metar-radar-bucle";
+        caja.setAttribute("data-owner", propietario);
+        rellenar(caja);
+        padre.appendChild(caja);
+      }
+      return caja;
+    }
+
+    function poner(el, propiedad, valor) {
+      if (el && el[propiedad] !== valor) el[propiedad] = valor;
+    }
+
+    function actualizarControles() {
+      const padre = doc.getElementById("metar-radar-bucle-host");  // en la barra inferior (hud.html)
+      if (!padre) return;
+      const caja = obtenerCaja(padre);
+      const el = (n) => caja.querySelector(`[data-bucle="${n}"]`);
+      const encendido = Boolean(satelite && satelite.encendido());
+      if (encendido !== conSatelite) {
+        // Al encender el satélite, el botón pasa a animarlo, salvo que el radar ya se esté moviendo.
+        conSatelite = encendido;
+        fuente = encendido && estado === "parado" ? "satelite" : "radar";
+      }
+      const { estado: marcha, indice: puesto, total, listo, texto, aviso: nota } = manejado().datos();
+      caja.dataset.estado = marcha;
+      caja.toggleAttribute("data-elegir", encendido && marcha === "parado");
+      caja.toggleAttribute("data-nota", marcha === "parado" && Boolean(nota));
+      caja.querySelectorAll("[data-fuente]").forEach((b) => {
+        const valor = String(b.getAttribute("data-fuente") === fuente);
+        if (b.getAttribute("aria-pressed") !== valor) b.setAttribute("aria-pressed", valor);
+      });
+      poner(el("play"), "textContent", marcha === "reproduciendo" ? "Ⅱ" : "▶");
+      poner(el("play"), "disabled", !listo);
+      poner(el("parar"), "textContent", "■");
+      poner(el("parar"), "disabled", marcha === "parado");
+      poner(el("texto"), "textContent", marcha === "parado" && nota ? "" : texto);
+      poner(el("aviso"), "textContent", nota);
+      const barra = el("barra");
+      const max = Math.max(1, total - 1);
+      poner(barra, "max", String(max));
+      poner(barra, "value", String(puesto));
+      poner(barra, "disabled", total < 2);
+      barra.style.setProperty("--avance", `${(puesto / max) * 100}%`);
+    }
+
+    function configurar(datos) {
+      const nuevos = (datos && datos.frames) || [];
+      const firma = (l) => l.map((m) => m.path).join("|");
+      elegida = (datos && datos.elegida) || "";
+      reciente = !datos || datos.reciente !== false;
+      if (firma(nuevos) !== firma(marcos)) {
+        const visto = (marcos[indice] || {}).path;
+        marcos = nuevos;
+        nivelBucle = null;
+        host = (datos && datos.host) || "";
+        for (const url of [...descargas.keys()]) {
+          if (descargas.size <= MAX_DESCARGAS) break;
+          if (!marcos.some((m) => url.includes(m.path))) descargas.delete(url);
+        }
+        const mismo = marcos.findIndex((m) => m.path === visto);
+        if (estado === "parado") indice = Math.max(0, marcos.length - 1);
+        else if (marcos.length < 2) parar();
+        else indice = mismo >= 0 ? mismo : Math.min(indice, marcos.length - 1);
+      }
+      actualizarControles();
+    }
+
+    // En pausa, elegir otra hora devuelve el mapa a la imagen de esa hora.
+    function alCambiarHora(nuevoIndice) {
+      if (indiceHora !== null && nuevoIndice !== indiceHora && estado === "pausado") parar();
+      indiceHora = nuevoIndice;
+    }
+
+    return {
+      configurar, alCambiarHora, actualizarControles, buscarDeck, vigilar,
+      buscarDeckVivo, prepararDeck, repintar, teselasVisibles, limitesTesela,
+      conSatelite: (otro) => { satelite = otro; },
+      conCapas: (funcion) => { otrasCapas.push(funcion); }
+    };
+  }
+
+=====> satelite.js
+  // Imágenes de satélite: se piden, se convierten y se colocan en el navegador.
+  //
+  // satelite.py dice qué satélites tienen imagen de la hora del mapa y deja una capa vacía
+  // («satelite-base»). Aquí se cambia por las imágenes de lo que se está viendo, que prepara
+  // satelite_hilo.js en segundo plano. Los colores se convierten para que todos los satélites se vean igual:
+  // las nubes, blancas; lo despejado, transparente.
+  function crearSatelite(ventana, bucle) {
+    const ZOOM_MAXIMO = 6;       // ~1 km por píxel: lo que dan los satélites
+    const MAX_TESELAS = 16;      // por vista; si no caben, un nivel menos
+    const HILOS = 2;
+    const MAX_ENCARGOS = 4;      // por hilo; el resto espera aquí, donde aún se puede anular
+    const MAX_GUARDADAS = 90;
+    const MAX_GUARDADAS_BUCLE = 320;
+    const PASOS_BUCLE = 12;      // medias horas que se animan, hasta la hora del mapa
+    const PASO_MS = 300;
+    const PAUSA_FINAL_MS = 1300;
+    const ESPERA_MAXIMA_MS = 12000;  // si la red va lenta, desde aquí se enseña lo que haya
+    let pedido = null;           // lo que manda Python; null, apagado
+    let imagenes = new Map();    // "z-x-y" -> ImageBitmap a la vista
+    let puesto = "";             // modo y hora de lo que hay en «imagenes»
+    let fronteras = new Map();   // "z-x-y" -> ImageBitmap con las líneas de la vista
+    let fronterasDe = "";        // teselas a las que corresponden, o que se están dibujando
+    const lineasGuardadas = new Map();
+    let turno = 0;
+    let cargando = "";
+    let vistaVista = "";
+    let vistaDesde = 0;
+    let reintentarEn = 0;
+    let epocaPrevia = 0;
+    let sentido = -1;            // hacia dónde se está cambiando de hora
+    // Animación. «marcos»: [{epoca, teselas}], solo con imágenes enteras.
+    const animacion = { estado: "parado", indice: 0, marcos: [], aviso: "", clave: "", firma: "", desde: 0, visto: "" };
+    let vuelta = 0;              // cambia al parar o reiniciar: invalida lo que esté en marcha
+    const cola = [];
+    const guardadas = new Map(); // clave completa -> ImageBitmap ya convertido
+
+    const clavePedido = (p) => `${p.modo}|${p.tiempo}|${p.fuentes.map((f) => f.id).join()}`;
+
+    // ---- Hilos aparte (satelite_hilo.js) ----
+    let hilos = null;
+    let ultimoEncargo = 0;
+    function arrancarHilos() {
+      const texto = new ventana.Blob([`(${trabajadorSatelite})()`], { type: "text/javascript" });
+      const url = ventana.URL.createObjectURL(texto);
+      // Se crean en la página del mapa: Deck.gl solo reconoce las imágenes de su propia ventana.
+      hilos = Array.from({ length: HILOS }, () => {
+        const hilo = { hilo: new ventana.Worker(url), encargos: new Map() };
+        hilo.hilo.onmessage = ({ data }) => {
+          const listo = hilo.encargos.get(data.id);
+          hilo.encargos.delete(data.id);
+          if (listo) listo(data);
+          atender();
+        };
+        hilo.hilo.onerror = () => {
+          for (const listo of hilo.encargos.values()) listo(null);
+          hilo.encargos.clear();
+        };
+        return hilo;
+      });
+      window.addEventListener("pagehide", () => hilos.forEach(({ hilo }) => hilo.terminate()));
+    }
+    // Respuesta del hilo, o null si dejó de hacer falta antes de empezar.
+    function encargar(datos, vigente) {
+      return new Promise((listo) => { cola.push({ datos, vigente, listo }); atender(); });
+    }
+    function atender() {
+      if (!hilos) arrancarHilos();
+      while (cola.length) {
+        if (!cola[0].vigente()) { cola.shift().listo(null); continue; }
+        const libre = hilos.reduce((a, b) => (b.encargos.size < a.encargos.size ? b : a));
+        if (libre.encargos.size >= MAX_ENCARGOS) return;
+        const { datos, listo } = cola.shift();
+        const id = ++ultimoEncargo;
+        libre.encargos.set(id, listo);
+        libre.hilo.postMessage({ id, ...datos });
+      }
+    }
+
+    // {imagen, completa}; imagen null si no hay nada que enseñar.
+    async function crearTesela(p, zxy, vigente) {
+      const [z, x, y] = zxy.split("-").map(Number);
+      const clave = `${clavePedido(p)}|${zxy}`;
+      if (guardadas.has(clave)) {
+        const imagen = guardadas.get(clave);
+        guardadas.delete(clave);
+        guardadas.set(clave, imagen);  // la más reciente, al final
+        return { imagen, completa: true };
+      }
+      if (p.modo !== "ir" && !haySol(p, z, x, y, Math.min(...p.fuentes.map((f) => f.sol[0])))) return { imagen: null, completa: true };
+      const { modo, epoca, tiempo, fuentes } = p;
+      const hecha = await encargar({ tipo: "tesela", p: { modo, epoca, tiempo, fuentes }, zxy }, vigente);
+      if (!hecha) return { imagen: null, completa: false };
+      if (hecha.imagen && hecha.completa) guardar(clave, hecha.imagen);
+      return hecha;
+    }
+
+    // Fronteras de la vista, ya dibujadas: al arrastrar cuestan lo mismo que una imagen.
+    async function ponerFronteras(vista) {
+      const teselas = bucle.teselasVisibles(vista, nivelPara(vista, 14));  // sin tope: siempre finas
+      const firma = teselas.join();
+      if (firma === fronterasDe) return;
+      fronterasDe = firma;
+      const vigente = () => firma === fronterasDe;
+      const url = new URL("contornos.json", window.location.href).href;
+      const nuevas = new Map();
+      let completas = true;
+      await Promise.all(teselas.map(async (zxy) => {
+        let imagen = lineasGuardadas.get(zxy);
+        if (imagen === undefined) {
+          const hecha = await encargar({ tipo: "fronteras", zxy, url }, vigente);
+          if (!hecha || !hecha.completa) { completas = false; return; }
+          imagen = hecha.imagen;
+          lineasGuardadas.set(zxy, imagen);
+          if (lineasGuardadas.size > 40) lineasGuardadas.delete(lineasGuardadas.keys().next().value);
+        }
+        if (imagen) nuevas.set(zxy, imagen);
+      }));
+      if (!vigente()) return;
+      if (!completas) ventana.setTimeout(() => { if (vigente()) fronterasDe = ""; }, 5000);
+      fronteras = nuevas;
+      if (imagenes.size) bucle.repintar();
+    }
+
+    // ---- Sol ----
+    function sol(epoca) {
+      const dias = epoca / 86400 - 10957.5;  // desde el 1-1-2000 a las 12
+      const rad = Math.PI / 180;
+      const g = (357.529 + 0.98560028 * dias) * rad;
+      const q = 280.459 + 0.98564736 * dias;
+      const l = (q + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+      const e = 23.439 * rad;
+      const ascension = Math.atan2(Math.cos(e) * Math.sin(l), Math.cos(l));
+      const sideral = (280.46061837 + 360.98564736629 * dias) * rad;
+      return { declinacion: Math.asin(Math.sin(e) * Math.sin(l)), lon: ascension - sideral };
+    }
+    const latitudDe = (fila, n) => Math.atan(Math.sinh(Math.PI * (1 - (2 * fila) / n)));
+    const longitudDe = (columna, n) => (columna / n) * 2 * Math.PI - Math.PI;
+
+    function haySol(p, z, x, y, minimo) {
+      const s = sol(p.epoca);
+      const n = 2 ** z;
+      for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
+        const lat = latitudDe(y + i / 8, n);
+        const seno = Math.sin(lat) * Math.sin(s.declinacion)
+          + Math.cos(lat) * Math.cos(s.declinacion) * Math.cos(longitudDe(x + j / 8, n) - s.lon);
+        if (seno > Math.sin((minimo * Math.PI) / 180)) return true;
+      }
+      return false;
+    }
+
+    function guardar(clave, imagen) {
+      guardadas.set(clave, imagen);
+      const visibles = new Set(imagenes.values());
+      for (const [k, vieja] of guardadas) {
+        if (guardadas.size <= (animacion.estado === "parado" ? MAX_GUARDADAS : MAX_GUARDADAS_BUCLE)) break;
+        if (k !== clave && !visibles.has(vieja)) guardadas.delete(k);
+      }
+    }
+
+    // ---- Capas del mapa ----
+    function transformar(lista) {
+      return lista.flatMap((capa) => {
+        if (!capa || typeof capa.id !== "string") return [capa];
+        // El radar, los rayos, los avisos, los ciclones y las boyas son de la hora del mapa: no acompañan a las nubes de otras horas.
+        if (animacion.marcos.length && /^(radar-rainviewer|capa-rayos|capa-avisos|capa-ciclones|capa-boyas)-/.test(capa.id)) return [];
+        if (capa.id === "satelite-base") {
+          const poner = (prefijo, teselas, opacity) => [...teselas].map(([zxy, image]) =>
+            capa.clone({ id: `${prefijo}-${zxy}`, image, opacity, bounds: bucle.limitesTesela(zxy) }));
+          return imagenes.size ? [...poner("satelite", imagenes, 1), ...poner("satelite-lineas", fronteras, 0.6)] : [];
+        }
+        return [capa];
+      });
+    }
+    bucle.conCapas(transformar);
+
+    function poner(nuevas, clave) {
+      if (!nuevas.size && !imagenes.size) { puesto = clave; return; }
+      imagenes = nuevas;
+      puesto = clave;
+      bucle.repintar();
+    }
+
+    function nivelPara(vista, maximo = ZOOM_MAXIMO) {
+      let z = Math.max(1, Math.min(maximo, Math.round(vista.zoom)));
+      while (z > 1 && bucle.teselasVisibles(vista, z).length > MAX_TESELAS) z--;
+      return z;
+    }
+
+    // La imagen anterior sigue a la vista hasta que la nueva está entera: cambia de una vez.
+    async function mostrar(teselas, clave) {
+      const mio = ++turno;
+      cargando = `${clave}|${teselas.join()}`;
+      const vigente = () => mio === turno;
+      const p = pedido;
+      const nuevas = new Map();
+      const reloj = puesto !== clave && ventana.setTimeout(() => {
+        if (vigente()) poner(new Map(nuevas), clave);
+      }, ESPERA_MAXIMA_MS);
+      let completas = true;
+      await Promise.all(teselas.map(async (zxy) => {
+        const { imagen, completa } = await crearTesela(p, zxy, vigente);
+        if (!vigente()) return;
+        if (imagen) nuevas.set(zxy, imagen);
+        if (!completa) completas = false;
+      }));
+      if (reloj) ventana.clearTimeout(reloj);
+      if (!vigente()) return;
+      if (!completas) { reintentarEn = Date.now() + 15000; cargando = ""; }
+      poner(nuevas, clave);
+      if (completas) anticipar(teselas, vigente);
+    }
+
+    // ---- Horas del eje ----
+    // Lo mismo que manda Python para la hora del mapa, para el paso «i»; null si no hay imagen.
+    function pedidoDelPaso(i) {
+      const fuentes = pedido.horas.filter((f) => f.pasos[i] === "1");
+      if (!fuentes.length) return null;
+      const epoca = pedido.inicio + i * 1800;
+      return { modo: pedido.modo, epoca, fuentes, tiempo: `${new Date(epoca * 1000).toISOString().slice(0, 19)}Z` };
+    }
+
+    // Con la imagen ya puesta, se preparan las horas a las que se irá probablemente.
+    async function anticipar(teselas, vigente) {
+      const paso = Math.round((pedido.epoca - pedido.inicio) / 1800);
+      for (const i of [paso + sentido, paso + 2 * sentido, paso - sentido]) {
+        const p = vigente() && pedidoDelPaso(i);
+        if (p) await Promise.all(teselas.map((zxy) => crearTesela(p, zxy, vigente)));
+      }
+    }
+
+    // Por cada paso del eje, si hay imagen en el centro del mapa: 1, 0 o ? (sin comprobar).
+    function pasosEnCentro(vista) {
+      const lon = ((((vista.longitude + 180) % 360) + 360) % 360) - 180;
+      const fuente = pedido.horas.find((f) => lon >= f.oeste && lon < f.este);
+      const rad = Math.PI / 180;
+      return [...(fuente ? fuente.pasos : "")].map((hay, i) => {
+        const epoca = pedido.inicio + i * 1800;
+        if (hay !== "0" && fuente.sol) {
+          const s = sol(epoca);
+          const seno = Math.sin(vista.latitude * rad) * Math.sin(s.declinacion)
+            + Math.cos(vista.latitude * rad) * Math.cos(s.declinacion) * Math.cos(lon * rad - s.lon);
+          if (seno < Math.sin(((fuente.sol[0] + fuente.sol[1]) / 2) * rad)) return "0";
+        }
+        return hay;
+      });
+    }
+
+    // Ratos con imagen en el centro del mapa, [desde, hasta, 2 | 1 sin comprobar], y su texto.
+    function horasConImagen() {
+      const deck = pedido && bucle.buscarDeckVivo();
+      const vista = deck && deck.getViewports()[0];
+      if (!vista) return null;
+      const tramos = [];
+      pasosEnCentro(vista).forEach((hay, i) => {
+        if (hay === "0") return;
+        const epoca = pedido.inicio + i * 1800;
+        const zonas = hay === "1" ? 2 : 1;
+        const ultimo = tramos[tramos.length - 1];
+        if (ultimo && ultimo[1] === epoca - 900 && ultimo[2] === zonas) ultimo[1] = epoca + 900;
+        else tramos.push([epoca - 900, epoca + 900, zonas]);
+      });
+      return { tramos, texto: `Satélite (violeta), en el centro del mapa: ${textoTramos(tramos)}` };
+    }
+    function textoTramos(tramos) {
+      const hora = (seg) => new Date(seg * 1000).toISOString().slice(11, 16);
+      const dia = (seg) => new Date(seg * 1000).toISOString().slice(5, 10).split("-").reverse().join("/");
+      const juntos = [];
+      for (const [desde, hasta] of tramos) {
+        const ultimo = juntos[juntos.length - 1];
+        if (ultimo && ultimo[1] === desde) ultimo[1] = hasta;
+        else juntos.push([desde, hasta]);
+      }
+      if (!juntos.length) return "sin imágenes";
+      return `${juntos.map(([a, b]) => `${dia(a + 900)} ${hora(a + 900)}${b - a > 1800 ? `–${hora(b - 900)}` : ""}`).join(", ")} UTC`;
+    }
+
+    // ---- Animación: las horas anteriores a la del mapa, con los controles del bucle de radar ----
+    const esperar = (ms) => new Promise((fin) => ventana.setTimeout(fin, ms));
+    const claveBucle = () => (pedido ? `${pedido.modo}|${pedido.epoca}` : "");
+
+    // Pasos que se animan, como índices del eje, y si queda alguno por comprobar.
+    function ventanaBucle(vista) {
+      const ultimo = Math.round((pedido.epoca - pedido.inicio) / 1800);
+      const hay = pasosEnCentro(vista);
+      const indices = [];
+      for (let i = Math.max(0, ultimo - PASOS_BUCLE); i <= ultimo; i++) indices.push(i);
+      return { listos: indices.filter((i) => hay[i] === "1"), faltan: indices.some((i) => hay[i] === "?") };
+    }
+    const firmaBucle = (vista) =>
+      `${claveBucle()}|${vista.getBounds().map((v) => v.toFixed(3)).join()}|${ventanaBucle(vista).listos.join()}`;
+
+    // Marcos enteros para la vista con el detalle «z»; el que tenga un hueco se salta.
+    async function cargarMarcos(vista, z, vigente, alAvanzar) {
+      const teselas = bucle.teselasVisibles(vista, z);
+      const pasos = ventanaBucle(vista).listos.map(pedidoDelPaso).filter(Boolean);
+      let hechos = 0;
+      const marcos = await Promise.all(pasos.map(async (p) => {
+        const marco = { epoca: p.epoca, teselas: new Map(), completo: true };
+        await Promise.all(teselas.map(async (zxy) => {
+          const { imagen, completa } = await crearTesela(p, zxy, vigente);
+          if (imagen) marco.teselas.set(zxy, imagen);
+          if (!completa) marco.completo = false;
+        }));
+        if (vigente()) alAvanzar(++hechos, pasos.length);
+        return marco;
+      }));
+      return marcos.filter((m) => m.completo && m.teselas.size);
+    }
+
+    // Sustituye los marcos sin perder la hora que se está viendo.
+    function cambiarMarcos(nuevos) {
+      const vista = animacion.marcos[animacion.indice];
+      animacion.marcos = nuevos;
+      const i = vista ? nuevos.findIndex((m) => m.epoca >= vista.epoca) : 0;
+      animacion.indice = i < 0 ? nuevos.length - 1 : i;
+    }
+
+    // Primero con menos detalle, para empezar pronto; el nítido llega detrás y entra entero.
+    async function prepararBucle(mia) {
+      const deck = bucle.buscarDeckVivo();
+      const vista = deck && deck.getViewports()[0];
+      if (!vista) return false;
+      animacion.firma = firmaBucle(vista);
+      const { firma } = animacion;
+      const vigente = () => mia === vuelta && firma === animacion.firma;
+      const ideal = nivelPara(vista);
+      const rapido = Math.max(1, ideal - 1);
+      const primeros = await cargarMarcos(vista, rapido, vigente, (n, total) => {
+        if (!animacion.marcos.length) { animacion.aviso = `Cargando ${n}/${total}`; bucle.actualizarControles(); }
+      });
+      if (!vigente()) return false;
+      if (primeros.length < 2) return true;
+      cambiarMarcos(primeros);
+      if (animacion.estado === "pausado") ensenarMarco();
+      if (ideal > rapido && ventana.innerWidth > 760) {
+        cargarMarcos(vista, ideal, vigente, () => {}).then((nitidos) => {
+          if (!vigente() || !nitidos.length) return;
+          const porHora = new Map(nitidos.map((m) => [m.epoca, m]));
+          cambiarMarcos(animacion.marcos.map((m) => porHora.get(m.epoca) || m));
+          if (animacion.estado === "pausado") ensenarMarco();
+        });
+      }
+      return true;
+    }
+
+    function ensenarMarco() {
+      const marco = animacion.marcos[animacion.indice];
+      if (!marco) return;
+      poner(marco.teselas, `bucle|${marco.epoca}`);
+      bucle.actualizarControles();
+    }
+
+    async function reproducir() {
+      if (!pedido) return;
+      const mia = ++vuelta;
+      turno++;  // lo que se estuviera cargando para la hora fija ya no hace falta
+      cargando = "";
+      const seguir = animacion.estado === "pausado" && animacion.marcos.length;
+      Object.assign(animacion, { estado: "reproduciendo", clave: claveBucle(), aviso: "" });
+      if (!seguir) {
+        Object.assign(animacion, { marcos: [], indice: 0, aviso: "Cargando…" });
+        bucle.actualizarControles();
+        // Recién encendido, puede que Python aún esté comprobando qué horas hay.
+        for (let i = 0; i < 60 && mia === vuelta; i++) {
+          const deck = bucle.buscarDeckVivo();
+          const { listos, faltan } = deck ? ventanaBucle(deck.getViewports()[0]) : { listos: [], faltan: true };
+          if (!faltan || listos.length >= PASOS_BUCLE / 2) break;
+          await esperar(1000);
+        }
+        while (mia === vuelta && !animacion.marcos.length) {
+          const acabado = await prepararBucle(mia);
+          if (acabado && !animacion.marcos.length) return mia === vuelta && fallar("Sin imágenes en 6 h");
+          if (!acabado) await esperar(300);  // se movió el mapa mientras cargaba
+        }
+        if (mia !== vuelta) return;
+        Object.assign(animacion, { indice: 0, aviso: "" });
+      } else {
+        animacion.indice = (animacion.indice + 1) % animacion.marcos.length;
+      }
+      while (mia === vuelta) {
+        ensenarMarco();
+        const ultimo = animacion.indice >= animacion.marcos.length - 1;
+        await esperar(ultimo ? PAUSA_FINAL_MS : PASO_MS);
+        if (mia === vuelta) animacion.indice = (animacion.indice + 1) % animacion.marcos.length;
+      }
+    }
+
+    function pausar() {
+      if (!animacion.marcos.length) return parar();
+      vuelta++;
+      animacion.estado = "pausado";
+      animacion.firma = "";  // si algo quedó a medias, se vuelve a preparar
+      bucle.actualizarControles();
+    }
+
+    // Vuelve a la imagen de la hora del mapa: «vigilar» la pone.
+    function parar() {
+      vuelta++;
+      const ultimo = animacion.marcos[animacion.marcos.length - 1];
+      Object.assign(animacion, { estado: "parado", marcos: [], indice: 0, aviso: "", firma: "" });
+      cargando = "";
+      reintentarEn = 0;
+      if (ultimo && pedido && ultimo.epoca === pedido.epoca) poner(ultimo.teselas, "bucle");
+      bucle.repintar();
+      bucle.actualizarControles();
+    }
+
+    function fallar(texto) {
+      parar();
+      animacion.aviso = texto;
+      bucle.actualizarControles();
+      ventana.setTimeout(() => {
+        if (animacion.aviso === texto) { animacion.aviso = ""; bucle.actualizarControles(); }
+      }, 5000);
+    }
+
+    function irA(i) {
+      if (!animacion.marcos[i]) return;
+      if (animacion.estado === "reproduciendo") pausar();
+      animacion.indice = i;
+      ensenarMarco();
+    }
+
+    // Con la animación en marcha o en pausa: atiende a lo que cambie por debajo.
+    function vigilarBucle(deck) {
+      if (!pedido) return parar();
+      if (animacion.clave !== claveBucle()) {
+        // Otro tipo de imagen: se anima ese. Otra hora: se va a ella.
+        const soloModo = animacion.clave.split("|")[1] === String(pedido.epoca);
+        const seguia = animacion.estado === "reproduciendo";
+        parar();
+        if (soloModo && seguia) reproducir();
+        return;
+      }
+      bucle.prepararDeck(deck);
+      const vista = deck.getViewports()[0];
+      if (!vista || !animacion.marcos.length) return;
+      const firma = firmaBucle(vista);
+      if (firma !== animacion.visto) { animacion.visto = firma; animacion.desde = Date.now(); return; }
+      if (firma === animacion.firma || Date.now() - animacion.desde < 300) return;
+      ponerFronteras(vista);
+      prepararBucle(vuelta);
+    }
+
+    function textoBucle() {
+      const marco = animacion.marcos[animacion.indice];
+      if (!marco) return animacion.estado === "parado" ? "" : animacion.aviso;
+      const min = Math.round((pedido.epoca - marco.epoca) / 60);
+      const hora = `${new Date(marco.epoca * 1000).toISOString().slice(11, 16)} UTC`;
+      if (min <= 0) return hora;
+      return `${hora} · −${min >= 60 ? `${Math.floor(min / 60)} h` : ""}${min % 60 ? `${min >= 60 ? " " : ""}${min % 60}${min < 60 ? " min" : ""}` : ""}`;
+    }
+
+    const control = {
+      encendido: () => Boolean(pedido),
+      datos: () => ({
+        estado: animacion.estado, indice: animacion.indice, total: animacion.marcos.length, listo: true,
+        texto: textoBucle(), aviso: animacion.estado === "parado" ? animacion.aviso : ""
+      }),
+      reproducir, pausar, parar, irA
+    };
+    bucle.conSatelite(control);
+
+    // Se llama varias veces por segundo desde hud.html.
+    function vigilar() {
+      const deck = bucle.buscarDeckVivo();
+      if (!deck) return;
+      if (animacion.estado !== "parado") return vigilarBucle(deck);
+      if (!pedido || !pedido.fuentes.length) {
+        if (cargando || imagenes.size) { turno++; cargando = ""; poner(new Map(), ""); }
+        return;
+      }
+      bucle.prepararDeck(deck);
+      const vista = deck.getViewports()[0];
+      if (!vista) return;
+      const clave = clavePedido(pedido);
+      const ahora = Date.now();
+      const firma = vista.getBounds().map((v) => v.toFixed(3)).join();
+      if (firma !== vistaVista) {
+        vistaVista = firma;
+        vistaDesde = ahora;
+        reintentarEn = 0;
+      }
+      // Al mover el mapa se espera a que se quede quieto; al cambiar de hora, no.
+      if (ahora - vistaDesde < 300 && puesto === clave) return;
+      if (ahora < reintentarEn) return;
+      const teselas = bucle.teselasVisibles(vista, nivelPara(vista));
+      ponerFronteras(vista);
+      if (cargando === `${clave}|${teselas.join()}`) return;
+      mostrar(teselas, clave);
+    }
+
+    return {
+      configurar(datos) {
+        if (datos && epocaPrevia && datos.epoca !== epocaPrevia) sentido = Math.sign(datos.epoca - epocaPrevia);
+        epocaPrevia = datos ? datos.epoca : 0;
+        pedido = datos || null;
+        reintentarEn = 0;
+      },
+      horasConImagen,
+      faltanHoras: () => Boolean(pedido) && pedido.horas.some((f) => f.pasos.includes("?")),
+      movido: () => Date.now() - vistaDesde < 1500,
+      // La animación está esperando a saber qué horas hay.
+      conPrisa: () => animacion.estado === "reproduciendo" && !animacion.marcos.length,
+      vigilar,
+      estado: () => ({ puesto, teselas: imagenes.size, guardadas: guardadas.size, cola: cola.length })
+    };
+  }
+
+=====> satelite_hilo.js
+  // Trabajo pesado del satélite, en un hilo aparte: descargar, convertir y dibujar fronteras.
+  //
+  // En el hilo de la página, cada imagen frenaba el mapa mientras se convertía. satelite.js
+  // copia el texto de esta función en un Worker: no puede usar nada de fuera. Recibe encargos
+  // {id, tipo, …} y responde {id, imagen, completa}.
+  function trabajadorSatelite() {
+    const LADO = 512;
+    const LADO_FRONTERAS = 1024; // el doble: siguen finas entre un nivel de zoom y el siguiente
+    const MAX_DESCARGAS = 4;     // por hilo, y hay dos: EUMETSAT admite 8 por usuario
+    const MAX_EN_DISCO = 1200;   // imágenes de la NASA que se conservan
+    // Visible: con el sol bajo todo sale oscuro. Se compensa según su altura, como en las
+    // imágenes meteorológicas. Brillo ya compensado que se pinta negro y el más claro
+    // (215 y no 255, para que los símbolos blancos se distingan sobre las nubes).
+    const VISIBLE = { eumetsat: [10, 190], nasa: [15, 225] };
+    // Temperatura de cada color del infrarrojo de la NASA (Clean_Longwave_Infrared_Window_Band.xml).
+    const TABLA_NASA = [[16777215,-92.1],[8323199,-91.1],[9178503,-90.1],[10033550,-89.1],[10823318,-88.1],[11678621,-87.1],[12533925,-86.1],[13388973,-85.1],[14244276,-84.1],[15034044,-83.1],[15889091,-82.1],[16744395,-81.1],[15132390,-80.1],[13421772,-79.1],[11645361,-78.1],[10197915,-77.1],[8487297,-76.1],[6710886,-75.1],[5000268,-74.1],[3552822,-73.1],[1776411,-72.1],[328965,-71.1],[1703936,-70.1],[3342336,-69.1],[5046272,-68.1],[6684672,-67.1],[8388608,-66.1],[10027008,-65.1],[11730944,-64.1],[13369344,-63.1],[15073280,-62.1],[16711680,-61.1],[16718336,-60.1],[16724736,-59.1],[16731392,-58.1],[16737792,-57.1],[16744448,-56.1],[16750848,-55.1],[16757504,-54.1],[16763904,-53.1],[16770560,-52.1],[16776960,-51.1],[15138560,-50.1],[13434624,-49.1],[11796224,-48.1],[10092288,-47.1],[8453888,-46.1],[6749952,-45.1],[5111552,-44.1],[3407616,-43.1],[1769216,-42.1],[65280,-41.1],[59914,-40.1],[54291,-39.1],[48925,-38.1],[43558,-37.1],[38192,-36.1],[32826,-35.1],[27203,-34.1],[21837,-33.1],[16470,-32.1],[10848,-31.1],[5481,-30.6],[115,-30.1],[125,-29.6],[3450,-29.1],[6785,-28.6],[9864,-28.1],[13199,-27.6],[16534,-27.1],[19613,-26.6],[22948,-26.1],[26283,-25.6],[29618,-25.1],[32953,-24.6],[36032,-24.1],[39367,-23.6],[42702,-23.1],[45781,-22.6],[49116,-22.1],[52451,-21.6],[55786,-21.1],[59121,-20.6],[62200,-20.1],[65535,-19.6],[12961221,-19.1],[12895428,-18.6],[12763842,-18.1],[12698049,-17.6],[12632256,-17.1],[12566463,-16.6],[12434877,-16.1],[12369084,-15.6],[12303291,-15.1],[12171705,-14.6],[12105912,-14.1],[12040119,-13.6],[11908533,-13.1],[11842740,-12.6],[11776947,-12.1],[11711154,-11.6],[11579568,-11.1],[11513775,-10.6],[11447982,-10.1],[11316396,-9.6],[11250603,-9.1],[11184810,-8.6],[11119017,-8.1],[10987431,-7.6],[10921638,-7.1],[10855845,-6.6],[10724259,-6.1],[10658466,-5.6],[10592673,-5.1],[10461087,-4.6],[10395294,-4.1],[10329501,-3.6],[10263708,-3.1],[10132122,-2.6],[10066329,-2.1],[10000536,-1.6],[9868950,-1.1],[9803157,-0.6],[9737364,-0.1],[9671571,0.4],[9539985,0.9],[9474192,1.4],[9408399,1.9],[9276813,2.4],[9211020,2.9],[9145227,3.4],[9079434,3.9],[8947848,4.4],[8882055,4.9],[8816262,5.4],[8684676,5.9],[8618883,6.4],[8553090,6.9],[8421504,7.4],[8355711,7.9],[8289918,8.4],[8224125,8.9],[8092539,9.4],[8026746,9.9],[7960953,10.4],[7829367,10.9],[7763574,11.4],[7697781,11.9],[7631988,12.4],[7500402,12.9],[7434609,13.4],[7368816,13.9],[7237230,14.4],[7171437,14.9],[7105644,15.4],[6974058,15.9],[6908265,16.4],[6842472,16.9],[6776679,17.4],[6645093,17.9],[6579300,18.4],[6513507,18.9],[6381921,19.4],[6316128,19.9],[6250335,20.4],[6184542,20.9],[6052956,21.4],[5987163,21.9],[5921370,22.4],[5789784,22.9],[5723991,23.4],[5658198,23.9],[5526612,24.4],[5460819,24.9],[5395026,25.4],[5329233,25.9],[5197647,26.4],[5131854,26.9],[5066061,27.4],[4934475,27.9],[4868682,28.4],[4802889,28.9],[4737096,29.4],[4605510,29.9],[4539717,30.4],[4473924,30.9],[4342338,31.4],[4276545,31.9],[4210752,32.4],[4079166,32.9],[4013373,33.4],[3947580,33.9],[3881787,34.4],[3750201,34.9],[3684408,35.4],[3618615,35.9],[3487029,36.4],[3421236,36.9],[3355443,37.4],[3289650,37.9],[3158064,38.4],[3092271,38.9],[3026478,39.4],[2894892,39.9],[2829099,40.4],[2763306,40.9],[2697513,41.4],[2565927,41.9],[2500134,42.4],[2434341,42.9],[2302755,43.4],[2236962,43.9],[2171169,44.4],[2039583,44.9],[1973790,45.4],[1907997,45.9],[1842204,46.4],[1710618,46.9],[1644825,47.4],[1579032,47.9],[1447446,48.4],[1381653,48.9],[1315860,49.4],[1250067,49.9],[1118481,50.4],[1052688,50.9],[986895,51.4],[855309,51.9],[789516,52.4],[723723,52.9],[592137,53.4],[526344,53.9],[460551,54.4],[394758,54.9],[263172,55.4],[197379,55.9],[131586,56.4],[65793,56.9]];
+    const calidos = new Map();
+    const frios = new Map();     // por debajo de -71 °C repite los grises de lo cálido
+    for (const [color, grados] of TABLA_NASA) {
+      const gris = (color >> 16) === (color & 255) && ((color >> 8) & 255) === (color & 255);
+      (gris && grados < -25 ? frios : calidos).set(color, grados);
+    }
+
+    // De lejos la NASA mezcla píxeles vecinos y salen colores que no están en la tabla: el más parecido.
+    const parecidos = new Map();
+    function gradosDe(color) {
+      if (calidos.has(color)) return calidos.get(color);
+      if (!parecidos.has(color)) {
+        let mejor = Infinity;
+        let grados = 99;
+        for (const [otro, g] of calidos) {
+          const d = ((color >> 16) - (otro >> 16)) ** 2 + (((color >> 8) & 255) - ((otro >> 8) & 255)) ** 2
+            + ((color & 255) - (otro & 255)) ** 2;
+          if (d < mejor) { mejor = d; grados = g; }
+        }
+        if (parecidos.size > 50000) parecidos.clear();
+        parecidos.set(color, grados);
+      }
+      return parecidos.get(color);
+    }
+
+    // ---- Descargas ----
+    let activas = 0;
+    const espera = [];
+    async function pedir(url) {
+      while (activas >= MAX_DESCARGAS) await new Promise((sigue) => espera.push(sigue));
+      activas++;
+      try {
+        const r = await fetch(url);
+        return r.ok && (r.headers.get("content-type") || "").startsWith("image/") ? r : null;
+      } catch (e) {
+        return null;
+      } finally {
+        activas--;
+        const siguiente = espera.shift();
+        if (siguiente) siguiente();
+      }
+    }
+
+    // Las de EUMETSAT las guarda ya el navegador; la NASA pide que no se guarden y habría que
+    // bajarlas otra vez al volver a una hora. Son de una hora pasada: no cambian.
+    const almacen = self.caches ? caches.open("metar-satelite").catch(() => null) : null;
+    let guardadas = 0;
+    async function descargar(url) {
+      const disco = url.includes("gibs.") ? await almacen : null;
+      try {
+        let r = disco && await disco.match(url);
+        if (!r) {
+          r = await pedir(url) || await pedir(url);  // un fallo suelto dejaría un hueco
+          if (r && disco) {
+            await disco.put(url, r.clone());
+            if (guardadas++ % 100 === 0) podar(disco);
+          }
+        }
+        return r ? await createImageBitmap(await r.blob()) : null;
+      } catch (e) { return null; }
+    }
+    async function podar(disco) {
+      const claves = await disco.keys();  // las más antiguas, primero
+      for (const clave of claves.slice(0, Math.max(0, claves.length - MAX_EN_DISCO))) await disco.delete(clave);
+    }
+
+    // ---- Sol ----
+    function sol(epoca) {
+      const dias = epoca / 86400 - 10957.5;  // desde el 1-1-2000 a las 12
+      const rad = Math.PI / 180;
+      const g = (357.529 + 0.98560028 * dias) * rad;
+      const q = 280.459 + 0.98564736 * dias;
+      const l = (q + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+      const e = 23.439 * rad;
+      const ascension = Math.atan2(Math.cos(e) * Math.sin(l), Math.cos(l));
+      const sideral = (280.46061837 + 360.98564736629 * dias) * rad;
+      return { declinacion: Math.asin(Math.sin(e) * Math.sin(l)), lon: ascension - sideral };
+    }
+    const latitudDe = (fila, n) => Math.atan(Math.sinh(Math.PI * (1 - (2 * fila) / n)));
+    const longitudDe = (columna, n) => (columna / n) * 2 * Math.PI - Math.PI;
+
+    // ---- Conversión de colores ----
+    const recortar = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    function convertir(datos, ancho, desdeX, { modo, epoca }, fuente, z, x, y) {
+      const p = datos.data;
+      const alto = datos.height;
+      const n = 2 ** z;
+      const s = fuente.sol ? sol(epoca) : null;
+      const [negro, blanco] = VISIBLE[fuente.servicio];
+      const [bajo, altoSol] = (fuente.sol || [0, 0]).map((g) => Math.sin((g * Math.PI) / 180));
+      const horas = s && Float64Array.from({ length: ancho }, (_, i) =>
+        Math.cos(s.declinacion) * Math.cos(longitudDe(x + (desdeX + i + 0.5) / LADO, n) - s.lon));
+      for (let fila = 0, k = 0; fila < alto; fila++) {
+        const lat = s && latitudDe(y + (fila + 0.5) / LADO, n);
+        const a = s && Math.sin(lat) * Math.sin(s.declinacion);
+        const b = s && Math.cos(lat);
+        let previa = 99;
+        for (let col = 0; col < ancho; col++, k += 4) {
+          if (!p[k + 3]) continue;
+          if (s) {
+            const luz = a + b * horas[col];
+            // Fuera del disco del satélite la imagen es negra.
+            const vacio = p[k] + p[k + 1] + p[k + 2] < 6;
+            if (modo === "vis") {
+              const brillo = p[k] / Math.sqrt(Math.max(luz, bajo));
+              p[k] = p[k + 1] = p[k + 2] = 215 * recortar((brillo - negro) / (blanco - negro)) ** 0.8;
+            }
+            p[k + 3] = vacio ? 0 : 217 * recortar((luz - bajo) / (altoSol - bajo));
+            continue;
+          }
+          let grados;
+          if (fuente.servicio === "nasa") {
+            const color = (p[k] << 16) | (p[k + 1] << 8) | p[k + 2];
+            grados = previa < -62 && frios.has(color) ? frios.get(color) : gradosDe(color);
+            previa = grados;
+          } else {
+            grados = p[k] < 2 ? 99 : 30.9 - 0.437 * p[k];  // escala de su leyenda
+          }
+          const nube = recortar((8 - grados) / 58);
+          const gris = 150 + 105 * nube;
+          p[k] = p[k + 1] = p[k + 2] = gris;
+          p[k + 3] = 230 * nube;
+        }
+      }
+    }
+
+    // ---- Una tesela: puede juntar dos satélites, cada uno en su franja ----
+    const R = 20037508.342789244;
+    function trozos(fuente, tiempo, z, x, y) {
+      if (fuente.servicio === "eumetsat") {
+        const m = (2 * R) / 2 ** z;
+        const caja = [x * m - R, R - (y + 1) * m, (x + 1) * m - R, R - y * m].join();
+        return [{
+          url: "https://view.eumetsat.int/geoserver/wms?service=WMS&version=1.3.0&request=GetMap&styles="
+            + `&layers=${fuente.capa}&crs=EPSG:3857&bbox=${caja}&width=${LADO}&height=${LADO}`
+            + `&format=image/jpeg&time=${tiempo}`,
+          sx: 0, sy: 0, s: LADO, dx: 0, dy: 0, d: LADO
+        }];
+      }
+      const url = (nz, nx, ny) => "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/"
+        + `${fuente.capa}/default/${tiempo}/GoogleMapsCompatible_Level${fuente.nivel}/${nz}/${ny}/${nx}.png`;
+      // Las de la NASA miden 256: cuatro del nivel siguiente, si lo hay.
+      if (z + 1 > fuente.nivel) return [{ url: url(z, x, y), sx: 0, sy: 0, s: 256, dx: 0, dy: 0, d: LADO }];
+      return [0, 1, 2, 3].map((i) => ({
+        url: url(z + 1, 2 * x + (i & 1), 2 * y + (i >> 1)),
+        sx: 0, sy: 0, s: 256, dx: 256 * (i & 1), dy: 256 * (i >> 1), d: 256
+      }));
+    }
+
+    // {imagen, completa}; imagen null si no hay nada que enseñar.
+    async function crearTesela({ p, zxy }) {
+      const [z, x, y] = zxy.split("-").map(Number);
+      const { fuentes } = p;
+      const n = 2 ** z;
+      const columna = (lon) => Math.round(Math.max(0, Math.min(1, ((lon + 180) / 360) * n - x)) * LADO);
+      const lienzo = new OffscreenCanvas(LADO, LADO);
+      const salida = lienzo.getContext("2d");
+      let completa = true;
+      let algo = false;
+      await Promise.all(fuentes.map(async (fuente) => {
+        const desde = columna(fuente.oeste);
+        const hasta = columna(fuente.este);
+        if (hasta <= desde) return;
+        const partes = trozos(fuente, p.tiempo, z, x, y).filter((t) => t.dx < hasta && t.dx + t.d > desde);
+        const bitmaps = await Promise.all(partes.map((t) => descargar(t.url)));
+        if (bitmaps.some((b) => !b)) completa = false;
+        if (!bitmaps.some(Boolean)) return;
+        const borrador = new OffscreenCanvas(LADO, LADO);
+        const ctx = borrador.getContext("2d", { willReadFrequently: true });
+        // Sin suavizar: mezclar dos colores de la escala daría una temperatura que no existe.
+        ctx.imageSmoothingEnabled = false;
+        partes.forEach((t, i) => {
+          if (!bitmaps[i]) return;
+          ctx.drawImage(bitmaps[i], t.sx, t.sy, t.s, t.s, t.dx, t.dy, t.d, t.d);
+          bitmaps[i].close();
+        });
+        const datos = ctx.getImageData(desde, 0, hasta - desde, LADO);
+        convertir(datos, hasta - desde, desde, p, fuente, z, x, y);
+        salida.putImageData(datos, desde, 0);
+        algo = true;
+      }));
+      if (!algo) return { imagen: null, completa };
+      return { imagen: lienzo.transferToImageBitmap(), completa };
+    }
+
+    // ---- Fronteras: la imagen tapa las del mapa de fondo y se dibujan otra vez encima ----
+    let paises = null;
+    function leerPaises(url) {
+      paises = paises || fetch(url).then((r) => r.json()).then((datos) =>
+        // Coordenadas de 0 a 1 en el mapa entero; «caja», para saltar lo que no se ve.
+        Object.values(datos).flatMap((pais) => (pais.d.match(/M[^M]*/g) || []).map((isla) => {
+          const v = isla.match(/-?\d+/g).map(Number);
+          const puntos = new Float64Array(v.length - (v.length % 2));
+          let [a, b] = [0, 0];
+          const caja = [Infinity, Infinity, -Infinity, -Infinity];
+          for (let i = 0; i < puntos.length; i += 2) {
+            a += v[i];
+            b += v[i + 1];
+            const px = puntos[i] = pais.x + a * pais.u;
+            const py = puntos[i + 1] = pais.y + b * pais.u;
+            caja[0] = Math.min(caja[0], px);
+            caja[1] = Math.min(caja[1], py);
+            caja[2] = Math.max(caja[2], px);
+            caja[3] = Math.max(caja[3], py);
+          }
+          return { puntos, caja };
+        }))).catch(() => { paises = null; return []; });
+      return paises;
+    }
+    async function crearFronteras({ zxy, url }) {
+      const lineas = await leerPaises(url);
+      const [z, x, y] = zxy.split("-").map(Number);
+      const n = 2 ** z;
+      const margen = 2 / LADO_FRONTERAS;
+      const lienzo = new OffscreenCanvas(LADO_FRONTERAS, LADO_FRONTERAS);
+      const ctx = lienzo.getContext("2d");
+      ctx.strokeStyle = "rgb(225,235,245)";  // la transparencia, en la capa
+      ctx.lineWidth = 2.6;
+      ctx.lineJoin = "round";
+      let algo = false;
+      ctx.beginPath();
+      for (const { puntos, caja } of lineas) {
+        if (caja[2] * n < x - margen || caja[0] * n > x + 1 + margen
+          || caja[3] * n < y - margen || caja[1] * n > y + 1 + margen) continue;
+        algo = true;
+        let previoX = Infinity;
+        let previoY = Infinity;
+        for (let i = 0; i < puntos.length; i += 2) {
+          const px = (puntos[i] * n - x) * LADO_FRONTERAS;
+          const py = (puntos[i + 1] * n - y) * LADO_FRONTERAS;
+          if (i && Math.abs(px - previoX) + Math.abs(py - previoY) < 1.5) continue;
+          if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+          previoX = px;
+          previoY = py;
+        }
+        ctx.closePath();
+      }
+      if (algo) ctx.stroke();
+      return { imagen: algo ? lienzo.transferToImageBitmap() : null, completa: lineas.length > 0 };
+    }
+
+    self.onmessage = async ({ data }) => {
+      let hecho = { imagen: null, completa: false };
+      try { hecho = await (data.tipo === "fronteras" ? crearFronteras(data) : crearTesela(data)); } catch (e) { console.debug("[visor METAR]", e); }
+      self.postMessage({ id: data.id, ...hecho }, hecho.imagen ? [hecho.imagen] : []);
+    };
+  }
+
+=====> aligerado.js
+  // Aligerar símbolos: Python da a cada estación el zoom desde el que se ve (aligerado.py) y
+  // aquí se pone el del mapa. Deck.gl lee filterRange cada vez que dibuja: con un valor vivo,
+  // al acercar o alejar aparecen y desaparecen sin esperar a Python y sin rehacer las capas.
+  function crearAligerado(bucle) {
+    let deckListo = null;
+    const conZoom = (rango, puesto) => Object.defineProperty(rango, puesto, {
+      enumerable: true,
+      get() {
+        const vista = deckListo && deckListo.layerManager && deckListo.getViewports()[0];
+        return vista ? vista.zoom : 0;
+      }
+    });
+    const rango = conZoom([-1, 0], 1);
+    // Las boyas llevan también el zoom hasta el que se ven (boyas.py).
+    const rangoDoble = [rango, conZoom([0, 99], 0)];
+
+    bucle.conCapas((lista) => (!deckListo ? lista : lista.map((capa) =>
+      capa && capa.props && capa.props.filterRange ? capa.clone({ filterRange: Array.isArray(capa.props.filterRange[0]) ? rangoDoble : rango }) : capa)));
+
+    // Se llama varias veces por segundo desde hud.html; solo actúa cuando el mapa es nuevo.
+    return {
+      vigilar() {
+        const deck = bucle.buscarDeckVivo();
+        if (!deck || deck === deckListo || !deck.getViewports()[0]) return;
+        deckListo = deck;
+        bucle.repintar();
+      }
+    };
+  }
+
+=====> contorno.js
+  // Contorno rojo del país elegido.
+  //
+  // Python envía el camino ya simplificado (web/contornos.json) nada más elegir el país, sin
+  // esperar a los METAR. Aquí se coloca sobre el mapa y lo sigue si se arrastra o se acerca.
+  // Es un solo dibujo y solo se anima su opacidad: así el navegador no lo repinta en cada
+  // fotograma. No añadir filtros (sombras) ni un elemento por isla: eso lo hacía ir a tirones.
+  function crearContorno(ventana, buscarDeck) {
+    const doc = ventana.document;
+    const NS = "http://www.w3.org/2000/svg";
+    const DURACION_MS = 2000;
+    const ESPERA_VISTA_MS = 3000;
+    const ID = "metar-contorno-animado";
+
+    const mercatorX = (lon) => (lon + 180) / 360;
+    const mercatorY = (lat) => {
+      const r = lat * Math.PI / 180;
+      return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2;
+    };
+
+    function crearSvg(d) {
+      const svg = doc.createElementNS(NS, "svg");
+      svg.id = ID;
+      svg.setAttribute("aria-hidden", "true");
+      Object.assign(svg.style, {
+        position: "fixed", overflow: "hidden", zIndex: "9000", opacity: "0", willChange: "opacity"
+      });
+      // Es decorativo: nunca debe quedarse con los clics.
+      svg.style.setProperty("pointer-events", "none", "important");
+      const grupo = doc.createElementNS(NS, "g");
+      for (const [grosor, opacidad] of [["7", "0.28"], ["2.2", "1"]]) {
+        const trazo = doc.createElementNS(NS, "path");
+        for (const [nombre, valor] of Object.entries({
+          d, fill: "none", stroke: "#ff3030", "stroke-width": grosor, "stroke-opacity": opacidad,
+          "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke"
+        })) trazo.setAttribute(nombre, valor);
+        grupo.appendChild(trazo);
+      }
+      svg.appendChild(grupo);
+      return svg;
+    }
+
+    // datos: {x, y, u, d} en coordenadas del plano mundial, vista: [lat, lon, zoom], id
+    return function dibujar(datos) {
+      if (!datos || datos.id === ventana.metarContornoId) return;
+      const mio = ventana.metarContornoId = datos.id;
+      const previo = doc.getElementById(ID);
+      if (previo) previo.remove();
+      const [lat, lon, zoom] = datos.vista;
+      const desde = ventana.performance.now();
+      let deck = null;
+      let buscado = 0;
+      let svg = null;
+      let colocado = "";
+      let fin = Infinity;
+
+      function paso() {
+        const ahora = ventana.performance.now();
+        if (mio !== ventana.metarContornoId || ahora > fin) {
+          if (svg) svg.remove();
+          return;
+        }
+        ventana.requestAnimationFrame(paso);
+        if ((!deck || !deck.layerManager || !deck.canvas || !deck.canvas.isConnected) && ahora - buscado > 60) {
+          buscado = ahora;
+          deck = buscarDeck();
+        }
+        const vista = deck && deck.layerManager && deck.getViewports()[0];
+        if (!vista) return;
+        if (!svg) {
+          // El mapa aún está en el país anterior: se espera a que el nuevo entre en pantalla.
+          const mundo = 512 * Math.pow(2, zoom);
+          const llegado = Math.abs(vista.zoom - zoom) < 0.02
+            && Math.abs(mercatorX(vista.longitude) - mercatorX(lon)) * mundo < vista.width / 2
+            && Math.abs(mercatorY(vista.latitude) - mercatorY(lat)) * mundo < vista.height / 2;
+          if (!llegado && ahora - desde < ESPERA_VISTA_MS) return;
+          svg = crearSvg(datos.d);
+        }
+        const caja = deck.canvas.getBoundingClientRect();
+        const firma = [vista.longitude, vista.latitude, vista.zoom, caja.left, caja.top, caja.width, caja.height].join();
+        if (firma !== colocado) {
+          colocado = firma;
+          const mundo = 512 * Math.pow(2, vista.zoom);
+          const cx = mercatorX(vista.longitude);
+          const vuelta = Math.round(cx - mercatorX(lon));
+          const tx = (datos.x + vuelta - cx) * mundo + caja.width / 2;
+          const ty = (datos.y - mercatorY(vista.latitude)) * mundo + caja.height / 2;
+          Object.assign(svg.style, {
+            left: `${caja.left}px`, top: `${caja.top}px`, width: `${caja.width}px`, height: `${caja.height}px`
+          });
+          svg.firstChild.setAttribute("transform", `translate(${tx} ${ty}) scale(${datos.u * mundo})`);
+        }
+        if (fin === Infinity) {
+          fin = ahora + DURACION_MS;
+          doc.body.appendChild(svg);
+          svg.animate(
+            [{ opacity: 0 }, { opacity: 0.95, offset: 0.06 }, { opacity: 0.95, offset: 0.25 }, { opacity: 0.3, offset: 0.45 },
+              { opacity: 0.9, offset: 0.62 }, { opacity: 0.9, offset: 0.75 }, { opacity: 0 }],
+            { duration: DURACION_MS, easing: "linear", fill: "forwards" }
+          );
+        }
+      }
+      paso();
+    };
+  }
+
+=====> estaciones.js
+  // Mapa rápido: estaciones y rayos dibujados en el navegador con los archivos de paquetes.py.
+  //
+  // Python manda las capas vacías; aquí se rellenan con la hora y la variable elegidas en la
+  // barra, sin esperar su respuesta. Los rayos, igual. Radar y satélite siguen como estaban.
+  // Si este navegador no puede con los archivos, se avisa a Python (renunciar), que dibuja como antes.
+  function crearEstaciones(ventana, bucle, renunciar) {
+    const MAX_GUARDADOS = 60;
+    const MAX_TARJETAS = 5;         // las de una hora pesan mucho más que lo demás
+    const ESPERA_VIEJA_MS = 1500;   // una hora no se queda en pantalla con el letrero de otra
+    const MAX_CELDAS_PREVIAS = 6;
+    const VACIO = [];
+    let config = null, lista = null, catalogo = null, dibujos = {}, porHora = new Map();
+    let pedido = { t: 0, variable: "Símbolos", etiquetas: false };
+    let visto = null;               // {t, variable, archivo, filas, tarjetas}
+    let turno = 0, relojViejo = 0, relojVecinas = 0;
+    const guardados = new Map();    // archivo -> Promise(datos)
+    const listos = new Map();       // archivo -> datos
+
+    async function bajar(archivo) {
+      const r = await ventana.fetch(config.carpeta + archivo);
+      if (!r.ok) throw new Error(`${archivo}: ${r.status}`);
+      return new ventana.Response(r.body.pipeThrough(new ventana.DecompressionStream("gzip"))).json();
+    }
+    function pedir(archivo) {
+      if (guardados.has(archivo)) {
+        const p = guardados.get(archivo);
+        guardados.delete(archivo); guardados.set(archivo, p);  // el más usado, al final
+        return p;
+      }
+      const p = bajar(archivo).then((d) => { listos.set(archivo, d); return d; })
+        .catch((e) => { guardados.delete(archivo); throw e; });
+      guardados.set(archivo, p);
+      const tarjetas = [...guardados.keys()].filter((a) => a.startsWith("k_"));
+      if (tarjetas.length > MAX_TARJETAS) { guardados.delete(tarjetas[0]); listos.delete(tarjetas[0]); }
+      while (guardados.size > MAX_GUARDADOS) {
+        const viejo = guardados.keys().next().value;
+        guardados.delete(viejo); listos.delete(viejo);
+      }
+      return p;
+    }
+
+    let fallos = 0;
+    async function configurar(nueva) {
+      if (!nueva) {                 // Python vuelve a mandar las estaciones
+        config = lista = visto = null;
+        ventana.clearTimeout(relojViejo);
+        relojViejo = 0;
+        return;
+      }
+      if (!ventana.DecompressionStream) return renunciarUnaVez();
+      const cambia = !config || nueva.lista !== config.lista;
+      const tarjetas = !config || nueva.tarjetas !== config.tarjetas;
+      config = nueva;
+      if (cambia) await leerLista(nueva);
+      else if (tarjetas) actualizar();
+    }
+    async function leerLista(nueva) {
+      try {
+        // Todo a la vez: cada espera encadenada es un viaje más hasta el servidor.
+        if (nueva.primera) pedir(nueva.primera).catch(() => {});
+        const [l, c, i] = await Promise.all([
+          bajar(nueva.lista),
+          catalogo && catalogo.archivo === nueva.estaciones ? catalogo : bajar(nueva.estaciones),
+          dibujos.archivo === nueva.iconos ? dibujos : bajar(nueva.iconos)
+        ]);
+        if (!config || config.lista !== nueva.lista) return;
+        catalogo = c;
+        catalogo.archivo = nueva.estaciones;
+        if (i !== dibujos) {
+          dibujos = Object.fromEntries(Object.entries(i).map(([url, svg]) =>
+            [url, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`]));
+          dibujos.archivo = nueva.iconos;
+        }
+        lista = l;
+        porHora = new Map(l.horas.map((h) => [h.t, h]));
+        fallos = 0;
+        actualizar();
+      } catch (e) {
+        console.debug("[visor METAR]", e);
+        if (++fallos >= 3 && !lista) return renunciarUnaVez();
+        ventana.setTimeout(() => { if (config && config.lista === nueva.lista) leerLista(nueva); }, 1500 * fallos);
+      }
+    }
+    let renunciado = false;
+    function renunciarUnaVez() {
+      if (!renunciado) renunciar();
+      renunciado = true;
+    }
+
+    // ---- Filas que dibuja Deck.gl ----
+    function crearFilas(d, variable, archivoTarjetas) {
+      const de = (tabla, i) => tabla[0][tabla[1][i]];
+      const iconos = d.i && d.i[0].map((url) => ({ id: url, url: dibujos[url] || url, width: 100, height: 100, anchorY: 50 }));
+      return d.e.map((e, i) => {
+        const fila = {
+          p: [catalogo.lon[e], catalogo.lat[e]], d: d.d, i,
+          // Deck.gl busca aquí los {campos} de la tarjeta, solo al pasar el cursor.
+          get properties() { return camposTarjeta(e, d.f[i], variable, archivoTarjetas); }
+        };
+        if (iconos) fila.icono = iconos[d.i[1][i]];
+        else { fila.c = de(d.c, i); fila.t = de(d.t, i); }
+        if (d.vel) {
+          fila.calma = d.vel[i] === 0;
+          fila.dir = d.dir[i];
+          fila.largo = 35000 + 500 * Math.min(50, d.vel[i]);
+        }
+        return fila;
+      });
+    }
+
+    const SIN_CURVA = {
+      spark_rango: "", spark_poly_pts: "", spark_area_pts: "", spark_stroke: "#FBBF24", spark_fill: "none",
+      spark_ultimo_x: 0, spark_ultimo_y: 0, spark_cursor_x: 0, spark_cursor_y: 0, spark_cursor_display: "none",
+      spark_svg_display: "none", spark_vacio_display: "block", spark_y_max: "—", spark_y_mid: "—", spark_y_min: "—",
+      spark_plot_x0: "43", spark_y_label_x: "39", spark_grid_x1: "101.5", spark_grid_x2: "160",
+      spark_grid_x3: "218.5", spark_grid_x4: "277"
+    };
+    function camposCurva(e, variable) {
+      const serie = variable === "Símbolos" ? "Temperatura" : variable;
+      const nombre = serie === "Temp 24h" ? "Temperatura" : serie;
+      const titulo = `${nombre}${serie === "Presión" ? " (hPa)" : ""} · 36 h`;
+      const vacia = (texto) => ({ ...SIN_CURVA, spark_titulo: titulo, spark_vacio_texto: texto });
+      const archivo = (lista.curvas[serie] || {})[catalogo.celda[e]];
+      if (!archivo) return vacia("Sin datos suficientes");
+      const datos = listos.get(archivo);
+      if (!datos) { pedir(archivo).catch(() => {}); return vacia("Cargando…"); }
+      const est = datos.est[catalogo.oaci[e]];
+      if (!est || (est[3] && variable !== "Símbolos")) return vacia("Sin datos suficientes");
+      const [valores, x0, [min, max], , puntos] = est;
+      const campos = Object.fromEntries(datos.campos.map((c, i) => [c, valores[i]]));
+      const pts = campos.spark_poly_pts;
+      campos.spark_area_pts = `${pts.split(",", 1)[0]},36.0 ${pts} ${campos.spark_ultimo_x},36.0`;
+      const t = Math.min(visto.t, datos.ahora);
+      const visible = t >= datos.inicio;
+      const x = x0 + Math.max(0, Math.min(1, (t - datos.inicio) / 129600)) * (277 - x0);
+      let v = puntos[puntos.length - 1][1];
+      const k = puntos.findIndex(([f]) => f > t);
+      if (k === 0) v = puntos[0][1];
+      else if (k > 0) {
+        const [[t0, v0], [t1, v1]] = [puntos[k - 1], puntos[k]];
+        v = v0 + (v1 - v0) * ((t - t0) / (t1 - t0));
+      }
+      const y = 36 - Math.max(0, Math.min(1, (v - min) / (max - min))) * 32;
+      return { ...campos, spark_cursor_x: x.toFixed(1), spark_cursor_y: visible ? y.toFixed(1) : 0,
+        spark_cursor_display: visible ? "block" : "none" };
+    }
+    function camposTarjeta(e, f, variable, archivo) {
+      const k = listos.get(archivo);
+      if (!config.tarjetas || !k) return {};
+      const campos = { oaci: catalogo.oaci[e], aeropuerto: catalogo.nombre[e] };
+      for (const c in k) campos[c] = k[c][0][k[c][1][f]];
+      return { ...campos, ...camposCurva(e, variable) };
+    }
+
+    // ---- Elegir qué se ve ----
+    function elegir(t, variable, etiquetas) {
+      if (t === pedido.t && variable === pedido.variable && etiquetas === pedido.etiquetas) return;
+      pedido = { t, variable, etiquetas };
+      actualizar();
+    }
+
+    function actualizar() {
+      if (!lista) return;
+      const mio = ++turno;
+      const { t, variable } = pedido;
+      const hora = porHora.get(t);
+      ventana.clearTimeout(relojVecinas);
+      if (visto && visto.t !== t && !relojViejo) {
+        relojViejo = ventana.setTimeout(() => {
+          relojViejo = 0;
+          visto = { t, variable, archivo: "", tarjetas: "", filas: VACIO };
+          bucle.repintar();
+        }, ESPERA_VIEJA_MS);
+      }
+      if (!hora) return;            // la lista que la trae está en camino
+      const archivo = hora.h[variable];
+      const poner = (d) => {
+        ventana.clearTimeout(relojViejo); relojViejo = 0;
+        if (!visto || visto.archivo !== archivo || visto.t !== t || visto.tarjetas !== hora.k) {
+          visto = { t, variable, archivo, tarjetas: hora.k, filas: crearFilas(d, variable, hora.k) };
+        }
+        bucle.repintar();
+        relojVecinas = ventana.setTimeout(() => preparar(t, variable), 250);
+      };
+      if (listos.has(archivo)) { pedir(archivo); return poner(listos.get(archivo)); }
+      // Al arrastrar la barra se pasan muchas horas: solo se baja donde se para.
+      ventana.setTimeout(() => {
+        if (mio !== turno) return;
+        pedir(archivo).then((d) => { if (mio === turno) poner(d); })
+          .catch(() => ventana.setTimeout(() => { if (mio === turno) actualizar(); }, 2000));
+      }, 40);
+    }
+
+    // Con el mapa ya dibujado: la tarjeta de esta hora, las horas vecinas y las otras variables.
+    async function preparar(t, variable) {
+      const mio = turno;
+      const hora = porHora.get(t);
+      const cola = [];
+      if (config.tarjetas) cola.push(hora.k, ...celdasVisibles(variable));
+      for (const paso of [-1, 1, -2, 2, -3]) {
+        const vecina = porHora.get(t + paso * 1800);
+        if (vecina) cola.push(vecina.h[variable], ...(vecina.r && Math.abs(paso) < 2 ? [vecina.r] : []));
+      }
+      cola.push(...Object.values(hora.h));
+      if (config.tarjetas) for (const paso of [-1, 1]) if (porHora.get(t + paso * 1800)) cola.push(porHora.get(t + paso * 1800).k);
+      for (const archivo of cola) {
+        if (mio !== turno) return;
+        const nuevo = !listos.has(archivo);
+        try { await pedir(archivo); } catch (e) { return; }
+        if (nuevo && archivo === hora.k && mio === turno) bucle.repintar();  // ya responde al cursor
+      }
+    }
+    function celdasVisibles(variable) {
+      const deck = bucle.buscarDeckVivo();
+      const vista = deck && deck.getViewports()[0];
+      if (!vista || !lista) return [];
+      const [o, s, e, n] = vista.getBounds();
+      const archivos = lista.curvas[variable === "Símbolos" ? "Temperatura" : variable] || {};
+      const salida = [];
+      for (let x = Math.floor((o + 180) / 30); x <= Math.floor((e + 180) / 30); x++) {
+        for (let y = Math.max(0, Math.floor((s + 90) / 30)); y <= Math.min(5, Math.floor((n + 90) / 30)); y++) {
+          const a = archivos[`${((x % 12) + 12) % 12}-${y}`];
+          if (a && !salida.includes(a)) salida.push(a);
+        }
+      }
+      return salida.length > MAX_CELDAS_PREVIAS ? [] : salida;
+    }
+
+    // ---- Capas ----
+    const OSCURO = [13, 17, 23, 230], BLANCO = [245, 245, 245, 255], NADA = [0, 0, 0, 0];
+    const AZUL = [70, 130, 180, 90];
+    function transformar(capas) {
+      if (!visto) return capas;
+      const base = capas.find((c) => c && c.id === "capa-metar-circulos");
+      const iconos = capas.find((c) => c && c.id === "capa-metar-iconos");
+      if (!base || !iconos) return capas;
+      const { variable, filas, t } = visto;
+      const m = config.medidas;
+      const simbolos = variable === "Símbolos", viento = variable === "Viento";
+      const etiquetas = pedido.etiquetas && !simbolos;
+      const n = Number(etiquetas);
+      const metros = m[variable].metros;
+      const iso = new Date(t * 1000).toISOString().slice(0, 19);
+      const conTarjeta = config.tarjetas && listos.has(visto.tarjetas);
+      const comun = { data: filas, getPosition: (f) => f.p, getFilterValue: (f) => f.d[n][f.i] };
+      const disparos = { getFilterValue: n };
+      return capas.flatMap((capa) => {
+        if (!capa || typeof capa.id !== "string") return [capa];
+        if (capa.id.startsWith("capa-rayos-")) {
+          const datos = rayosDe(porHora.get(t));   // siempre los de la hora que se ve
+          return [capa.clone({ data: (datos && datos[Number(capa.id.slice(11)) / 10]) || VACIO, getPosition: (f) => f.p })];
+        }
+        if (capa.id === "capa-viento-flechas" || capa.id === "capa-viento-calma-centro") return [];
+        if (capa === base) {
+          const circulo = capa.clone({
+            ...comun,
+            getFillColor: simbolos ? AZUL : (f) => f.c,
+            getRadius: simbolos ? 500 : metros,
+            radiusMinPixels: simbolos ? 0 : m[variable].radio[n], radiusMaxPixels: simbolos ? 1 : m.radioCerca,
+            stroked: !simbolos,
+            getLineColor: viento ? (f) => (f.calma ? BLANCO : OSCURO) : OSCURO,
+            getLineWidth: viento ? (f) => (f.calma ? 2 : 1) : 1,
+            autoHighlight: !simbolos, pickable: !simbolos && (!config.tarjetas || conTarjeta),
+            updateTriggers: { ...disparos, get_fill_color: [variable, iso] }
+          });
+          if (!viento) return [circulo];
+          return [iconos.clone({
+            ...comun, id: "capa-viento-flechas",
+            iconAtlas: m.flechaSvg, iconMapping: { flecha: { x: 0, y: 0, width: 256, height: 256, mask: true } },
+            getIcon: () => "flecha", getColor: (f) => (f.dir === null ? NADA : f.c),
+            getAngle: (f) => -(f.dir || 0), getSize: (f) => f.largo * 2, sizeUnits: "meters",
+            sizeMinPixels: 2 * m.flecha[n], sizeMaxPixels: 2 * m.flechaCerca, billboard: false,
+            visible: true, pickable: false, autoHighlight: false, updateTriggers: disparos
+          }), circulo, base.clone({
+            ...comun, id: "capa-viento-calma-centro",
+            getFillColor: (f) => (f.calma ? BLANCO : NADA), getRadius: 1100, radiusMinPixels: 1.5, radiusMaxPixels: 3,
+            stroked: false, pickable: false, autoHighlight: false, updateTriggers: disparos
+          })];
+        }
+        if (capa.id === "capa-metar-etiquetas") return [capa.clone({
+          ...comun, data: etiquetas ? filas : VACIO, visible: etiquetas, getText: (f) => f.t,
+          getSize: metros * m.textoCerca / m.radioCerca, updateTriggers: disparos
+        })];
+        if (capa === iconos) return [capa.clone({
+          ...comun, data: simbolos ? filas : VACIO, visible: simbolos, getIcon: (f) => f.icono,
+          pickable: simbolos && conTarjeta, updateTriggers: { ...disparos, get_icon: [iso] }
+        })];
+        return [capa];
+      });
+    }
+    // Tres tramos de 10 min; las filas se crean una vez por archivo.
+    const filasRayos = new Map();
+    const SATELITES = { 18: "GOES-18", 19: "GOES-19", 12: "Meteosat-12" };
+    function rayosDe(hora) {
+      if (!hora || !hora.r) return null;
+      if (filasRayos.has(hora.r)) return filasRayos.get(hora.r);
+      const d = listos.get(hora.r);
+      if (!d) { pedir(hora.r).then(() => { if (visto && visto.t === hora.t) bucle.repintar(); }).catch(() => {}); return null; }
+      const tramos = [[], [], []];
+      d.h.forEach((hace, i) => {
+        const tramo = tramos[Math.floor(hace / 600)];
+        if (tramo) tramo.push({
+          p: [d.x[i] / 1000, d.y[i] / 1000],
+          get properties() {
+            return { h: new Date((hora.t - hace) * 1000).toISOString().slice(11, 19), s: SATELITES[d.s[i]], e: "none", r: "si" };
+          }
+        });
+      });
+      filasRayos.set(hora.r, tramos);
+      if (filasRayos.size > 12) filasRayos.delete(filasRayos.keys().next().value);
+      return tramos;
+    }
+    bucle.conCapas(transformar);
+
+    let vistaCurvas = "";
+    return {
+      configurar, elegir,
+      activo: () => Boolean(visto),
+      seguirZona: () => Boolean(config && config.seguir_zona),
+      // Al mover el mapa con las tarjetas encendidas, trae las curvas de lo que se ve.
+      vigilar() {
+        if (!visto || !config.tarjetas || !listos.has(visto.tarjetas)) return;
+        const celdas = celdasVisibles(visto.variable);
+        if (celdas.join() === vistaCurvas) return;
+        vistaCurvas = celdas.join();
+        celdas.forEach((c) => pedir(c).catch(() => {}));
+      }
+    };
+  }

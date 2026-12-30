@@ -43,6 +43,7 @@ OPACIDAD_RAYOS = 0.8  # 1 = opacos, 0 = invisibles; igual para todos
 PIXELES_RAYO_LEJOS = 8
 PIXELES_RAYO_CERCA = 18
 ZOOM_RAYO_GRANDE = 4.2  # el de la vista inicial
+TABLA_VACIA = pd.DataFrame({"lon": [], "lat": [], "hora": pd.to_datetime([], utc=True), "satelite": []})
 _SVG_RAYO = (
     "data:image/svg+xml;charset=utf-8,"
     "%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 64 64'%3E"
@@ -165,11 +166,13 @@ def obtener_rayos(datos, tiempo):
         if all("sin datos" in aviso for aviso in avisos.values()):
             # Sin datos no se puede decir que no hubo rayos.
             return None, f"Sin datos de rayos · {franja}"
-        tabla = leer_franja(inicio, fin, tuple(datos["bbox"]), cobertura)
+        paquetes = datos.get("paquetes")
+        # Con paquetes, el navegador ya tiene los rayos: aquí solo se cuentan.
+        tabla = TABLA_VACIA if paquetes else leer_franja(inicio, fin, tuple(datos["bbox"]), cobertura)
     except (sqlite3.Error, OSError):
         registro.warning("No se pudieron leer los rayos", exc_info=True)
         return None, "Error al leer los rayos"
-    total = len(tabla)
+    total = paquetes["rayos"].get(fin, 0) if paquetes else len(tabla)
     cantidad = "Sin rayos" if not total else "1 rayo" if total == 1 else f"{total:,} rayos".replace(",", ".")
     return tabla, " · ".join(
         [f"{cantidad} · {franja}"]

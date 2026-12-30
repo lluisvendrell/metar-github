@@ -1,11 +1,24 @@
 """Cabecera del visor y aviso de datos atrasados."""
 
+import os
+import re
 from datetime import datetime, timezone
 
 import streamlit as st
 
+from .rutas import RAIZ
 
-VERSION = "v3.15"
+
+def version_visor():
+    """El número sale del archivo principal más reciente: visor_metar_radar_svg_v3_16.py, v3.16."""
+    numeros = [
+        tuple(int(n) for n in re.findall(r"\d+", nombre))
+        for nombre in os.listdir(RAIZ) if re.fullmatch(r"visor_metar_radar_svg_v\d+(_\d+)*\.py", nombre)
+    ]
+    return "v" + ".".join(f"{n:02d}" if i else str(n) for i, n in enumerate(max(numeros))) if numeros else ""
+
+
+VERSION = version_visor()
 MINUTOS_AVISO_ATRASO = 75  # los METAR se emiten cada 30 o 60 minutos
 
 

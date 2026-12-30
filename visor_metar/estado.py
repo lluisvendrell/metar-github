@@ -14,6 +14,13 @@ OPCIONES_VARIABLES = [
 
 
 
+class EstacionesPorHora(dict):
+    """Hora -> número de estaciones. Con paquetes (paquetes.py) sustituye al índice por estación."""
+
+    def contar(self, hora):
+        return self.get(hora, 0)
+
+
 def nombre_variable(variable):
     """Nombre en pantalla. Las claves internas no cambian."""
     return {"Símbolos": "Tiempo", "Temp 24h": "Temp. 24 h"}.get(variable, variable)
@@ -49,7 +56,8 @@ def ultima_hora_poblada(tiempos, indice_30m):
     """
     recientes = tiempos[-5:]
     cuentas = [
-        sum(t.replace(tzinfo=timezone.utc) in por_hora for por_hora in indice_30m.values())
+        indice_30m.contar(t.replace(tzinfo=timezone.utc)) if isinstance(indice_30m, EstacionesPorHora)
+        else sum(t.replace(tzinfo=timezone.utc) in por_hora for por_hora in indice_30m.values())
         for t in recientes
     ]
     minimo = max(cuentas) / 4
@@ -103,7 +111,12 @@ def aplicar_evento(evento_teclado, tiempos_disponibles, indice_tiempo, paises_di
                 st.session_state["selected_time"] = tiempos_disponibles[nuevo_indice]
             elif tecla == "5":
                 st.session_state["selected_time"] = tiempos_disponibles[-1]
+            elif tecla == "SinPaquetes":
+                st.session_state["sin_paquetes"] = True  # este navegador no puede usarlos
             elif tecla == "SliderTiempo":
+                # Si este evento sustituyó a un cambio de variable aún sin leer, no se pierde.
+                if evento_teclado.get("variable_destino") in OPCIONES_VARIABLES:
+                    st.session_state["variable_elegida"] = evento_teclado["variable_destino"]
                 idx_slider = evento_teclado.get("indice_tiempo")
                 if idx_slider is not None:
                     # El navegador cuenta los pasos desde la primera hora que conocía, y el
