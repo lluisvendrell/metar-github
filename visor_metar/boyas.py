@@ -9,24 +9,26 @@ import json
 import logging
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
 from contextlib import closing
 from functools import lru_cache
+from pathlib import Path
 
 import pandas as pd
 import pydeck as pdk
 import streamlit as st
 
 from .aligerado import zoom_visible
-from .avisos import publicar, tarjeta
+from .avisos import publicar
 from .boyas_descarga import CAMPOS, CON_PUERTOS_DEL_ESTADO, PUERTOS_DEL_ESTADO, descargar, es_boya
 from .cache import obtener_icon_data_cacheado
 from .colores import obtener_color_presion, obtener_color_temperatura, obtener_color_viento
 from .estado import nombre_variable
 from .fondo import LETRA
-from .rutas import leer_web, ruta_base_metar
+from .rutas import RAIZ, leer_web, ruta_base_metar
 
 
 registro = logging.getLogger("visor_metar")
@@ -46,11 +48,10 @@ GRADOS = (
 # La tarjeta da el nombre exacto de la escala Douglas.
 DOUGLAS = ((6, "Arbolada o más"), (4, "Muy gruesa"), (2.5, "Gruesa"), (1.25, "Fuerte marejada"), (0.5, "Marejada"),
            (0.1, "Marejadilla"), (0, "Calma o rizada"))
-SIN_OLAS = ("Sin dato de olas", "boya.svg", (203, 213, 225))
 
 PIXELES_HUECO = 20  # como el de los símbolos de mapa.py
 PIXELES_HUECO_ALTURA = 40
-# Variable del mapa -> (dato de la boya, cómo se nombra). Con las demás variables se ven las olas.
+# Variable del mapa -> (dato de la boya, cómo se nombra). Con Símbolos se ven las olas.
 VALORES = {"Temperatura": ("aire", "temperatura"), "Presión": ("presion", "presión"), "Viento": ("viento", "viento")}
 BORDE_PUNTO = [13, 17, 23, 230]  # como el de las estaciones
 PARTES_AVERIA = 12  # con menos partes no se puede dar por averiado un sensor
@@ -59,6 +60,79 @@ KM_SITIO = 12
 FUENTE = "NOAA / National Weather Service · " + "Puertos del Estado · " * CON_PUERTOS_DEL_ESTADO + "Ogimet"
 RUMBOS = "N NNE NE ENE E ESE SE SSE S SSO SO OSO O ONO NO NNO".split()
 FLECHAS = "↓↙←↖↑↗→↘"  # hacia donde va el viento que viene del N, NE, E…
+
+# --- Tarjeta: el estilo de web/tarjeta.html ----------------------------------------------------
+
+HORAS_EVOLUCION = 36
+CON_DIBUJOS = False  # True: una fila de símbolos de olas encima de la curva
+HORAS_POR_DIBUJO = 4
+DIBUJOS_EVOLUCION = HORAS_EVOLUCION // HORAS_POR_DIBUJO + 1 if CON_DIBUJOS else 0
+NUMERO_DIBUJO = {d: n for n, (*_, d, _) in enumerate(reversed(GRADOS), 1)}
+X0, PASO = 36, 6.45  # dónde empieza la gráfica y cuánto ocupa una hora
+
+
+def _dibujos():
+    """Los mismos SVG del mapa como símbolos reutilizables: #ola1 a #ola4."""
+    simbolos = []
+    for dibujo, n in NUMERO_DIBUJO.items():
+        svg = (Path(RAIZ) / "icon_svg_fixed" / dibujo).read_text(encoding="utf-8")
+        vista, dentro = re.search(r'viewBox="([^"]+)"[^>]*>(.*)</svg>', svg, re.S).groups()
+        simbolos.append(f'<symbol id="ola{n}" viewBox="{vista}">{dentro}</symbol>')
+    return "".join(simbolos)
+
+
+def _celda(titulo, campo, ver="block"):
+    return f'<div style="display:none;display:{ver};"><div style="font-size:9px;font-weight:400;color:#94A3B8;">{titulo}</div>{{{campo}}}</div>'
+
+
+def _lineas():
+    fijas = "".join(
+        f'<line x1="{X0}" y1="{y}" x2="{X0 + PASO * HORAS_EVOLUCION}" y2="{y}" stroke="#64748B" stroke-width=".8" opacity=".6" stroke-dasharray="3 3"/>'
+        f'<text x="{X0 - 4}" y="{y + 3}" fill="#CBD5E1" font-size="8.5" text-anchor="end">{{y{n}}}</text>'
+        for n, y in enumerate((26, 42, 58)))
+    horas = "".join(
+        f'<text x="{X0 + PASO * h}" y="70" fill="#94A3B8" font-size="8.5" text-anchor="{ancla}">{texto}</text>'
+        for h, texto, ancla in ((0, "−36 h", "start"), (9, "−27 h", "middle"), (18, "−18 h", "middle"),
+                                (27, "−9 h", "middle"), (36, "Ahora", "end")))
+    return fijas + horas
+
+
+HTML_TARJETA_BOYA = f"""<div style="display:none;display:{{tb}};width:272px;font-family:var(--metar-letra);overflow:hidden;border-radius:9px;">
+<div style="background:rgba(23,28,36,0.94);border-bottom:1px solid #2B3442;padding:5px 8px;">
+  <div style="display:flex;justify-content:space-between;gap:8px;font-size:10px;line-height:1.2;white-space:nowrap;">
+    <span style="color:#7DD3FC;font-weight:700;">● {{ti}}</span><span style="color:#94A3B8;">{{th}}</span>
+  </div>
+  <div style="font-size:12px;font-weight:700;color:#F8FAFC;line-height:1.2;margin-top:1px;">{{tn}}</div>
+</div>
+<div style="padding:5px 8px 6px;background:rgba(30,36,46,0.94);">
+  <svg width="0" height="0" style="position:absolute;">{_dibujos()}</svg>
+  <div style="display:none;display:{{to}};align-items:center;gap:7px;border-bottom:1px solid #2B3442;margin-bottom:4px;padding-bottom:5px;">
+    <svg width="34" height="34" style="flex:none;"><use href="#ola{{tl}}" width="34" height="34"/></svg>
+    <div style="flex:1;min-width:0;">
+      <div style="font-size:13px;font-weight:700;line-height:1.15;color:#F8FAFC;">{{tg}}</div>
+      <div style="font-size:10px;line-height:1.2;color:#AAB6C5;margin-top:1px;">{{td}}</div>
+    </div>
+    <div style="flex:none;font-size:22px;font-weight:700;line-height:1;color:{{tc}};white-space:nowrap;">{{tm}}</div>
+  </div>
+  <div style="display:flex;justify-content:space-between;gap:6px;font-size:12px;font-weight:700;line-height:1.25;color:#F1F5F9;white-space:nowrap;">
+    {_celda("Viento", "tv")}{_celda("Aire", "ta")}{_celda("Temp. agua", "tw", "{tq}")}{_celda("Presión", "tp")}
+  </div>
+  <div style="display:none;display:{{ts}};border-top:1px solid #2B3442;margin-top:5px;padding-top:4px;">
+    <div style="display:flex;justify-content:space-between;font-size:9px;line-height:1.2;color:#94A3B8;white-space:nowrap;">
+      <span style="font-weight:700;color:#CBD5E1;">Oleaje · 36 h</span><span>{{tr}}</span>
+    </div>
+    <svg viewBox="0 {0 if CON_DIBUJOS else 22} 278 {73 if CON_DIBUJOS else 51}" style="display:block;width:100%;margin-top:5px;overflow:visible;">
+      {_lineas()}
+      {"".join(f'<use href="#ola{{o{n}}}" x="{X0 + PASO * n * HORAS_POR_DIBUJO - 14:.1f}" y="-3" width="28" height="28"/>' for n in range(DIBUJOS_EVOLUCION))}
+      <g transform="translate({X0} 26) scale({PASO} .32)">
+        <path d="{{tt}}" fill="none" stroke="#4FBDF4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+        <path d="M{{tx}},{-78 if CON_DIBUJOS else -6}V104" stroke="#F43F5E" stroke-width="1.6" opacity=".95" vector-effect="non-scaling-stroke" style="display:none;display:{{tk}};"/>
+      </g>
+    </svg>
+  </div>
+  <div style="border-top:1px solid #2B3442;margin-top:4px;padding-top:4px;font-size:10px;line-height:1.25;color:#94A3B8;">{{m}}{{tf}}</div>
+</div>
+</div>"""
 
 
 # --- Descarga --------------------------------------------------------------------------------
@@ -154,8 +228,6 @@ def situar(parte):
 
 def grado(ola):
     """(nombre, dibujo, color) de esa altura de ola."""
-    if ola is None:
-        return SIN_OLAS
     dibujo, color = next((d, c) for minimo, _, _, d, c in GRADOS if ola >= minimo)
     return next(nombre for minimo, nombre in DOUGLAS if ola >= minimo), dibujo, color
 
@@ -170,32 +242,76 @@ def posicion(lat, lon):
     return f"{grados[0]} {'N' if lat >= 0 else 'S'}, {grados[1]} {'E' if lon >= 0 else 'O'}"
 
 
-def ficha(parte, nombre):
-    """Campos de la tarjeta. Lo que la boya no mide no sale."""
-    ola, titulo = parte["ola"], grado(parte["ola"])[0]
-    mar, resto = [], []
-    if parte["periodo"]:
-        mar.append(f"Periodo {parte['periodo']:.0f} s")
-    if parte["mar_fondo"]:
-        mar.append(f"Mar de fondo del {RUMBOS[round(parte['mar_fondo'] / 22.5) % 16]}")
-    if parte["agua"] is not None:
-        resto.append(f"Agua {_decimal(parte['agua'])}°")
-    if parte["aire"] is not None:
-        resto.append(f"Aire {_decimal(parte['aire'])}°")
-    tiempo = []
+def ficha(parte, nombre, evolucion=None):
+    """Campos de HTML_TARJETA_BOYA. Lo que la boya no mide lleva una raya; el agua y las olas, sin dato, no salen."""
+    campos = {
+        "e": "none", "r": "no", "tb": "block",  # solo se ve esta parte de la plantilla (mapa.py)
+        "ti": f"Boya {parte['boya']}", "th": f"{pd.Timestamp(parte['hora'], unit='s'):%d/%m · %H:%M} UTC",
+        "tn": nombre, "tv": "—", "tp": "—", "ta": "—",
+        "tf": " · Puertos del Estado" if parte["boya"] in PUERTOS_DEL_ESTADO else "",
+    }
+    if parte["ola"] is not None:
+        titulo, dibujo, color = grado(parte["ola"])
+        detalle = []
+        if parte["periodo"]:
+            detalle.append(f"Periodo {parte['periodo']:.0f} s")
+        if parte["mar_fondo"]:
+            detalle.append(f"Mar de fondo del {RUMBOS[round(parte['mar_fondo'] / 22.5) % 16]}")
+        campos |= {"to": "flex", "tg": titulo, "td": " · ".join(detalle), "tm": f"{_decimal(parte['ola'])} m",
+                   "tc": "rgb({},{},{})".format(*color), "tl": NUMERO_DIBUJO[dibujo]}
     if parte["viento"] is not None:
         flecha = FLECHAS[round(parte["viento_dir"] / 45) % 8] + " " if parte["viento_dir"] and parte["viento"] else ""
-        tiempo.append(f"Viento {flecha}{parte['viento']:.0f} kt")
+        campos["tv"] = f"{flecha}{parte['viento']:.0f} kt"
     if parte["presion"] is not None:
-        tiempo.append(f"{parte['presion']:.0f} hPa")
-    pie = f"{pd.Timestamp(parte['hora'], unit='s'):%d/%m %H:%M} UTC"
-    if parte["boya"] in PUERTOS_DEL_ESTADO:
-        pie += " · Puertos del Estado"
-    lineas = [" · ".join(x) for x in (mar, resto + tiempo) if x]
-    lineas = [*lineas, pie, "", ""][:3]  # sin huecos entre renglones
-    return tarjeta(f"Boya {parte['boya']}" + (f" · {nombre}" if nombre else ""), [(
-        f"Olas de {_decimal(ola)} m · {titulo}" if ola is not None else titulo,
-        "rgb({},{},{})".format(*grado(ola)[2]), *lineas)])
+        campos["tp"] = f"{parte['presion']:.0f} hPa"
+    if parte["aire"] is not None:
+        campos["ta"] = f"{_decimal(parte['aire'])}°"
+    if parte["agua"] is not None:
+        campos |= {"tw": f"{_decimal(parte['agua'])}°", "tq": "block"}
+    return campos | (evolucion or {})
+
+
+@lru_cache(maxsize=2)  # sirve para todas las horas del mapa y todas las variables
+def leer_oleaje(ahora, ruta, descarga):
+    """{boya: {horas antes de «ahora»: altura}} de las últimas 36 h. Las horas sin parte faltan.
+
+    ruta y descarga: solo para volver a leerlo cuando cambian.
+    """
+    fin = ahora // 3600
+    with _abrir() as con:
+        filas = con.execute(
+            "SELECT boya, (hora + 1800) / 3600, ola FROM partes WHERE hora >= ? AND ola IS NOT NULL"
+            " ORDER BY ABS(hora - (hora + 1800) / 3600 * 3600) DESC", ((fin - HORAS_EVOLUCION) * 3600 - 1800,)).fetchall()
+    series = {}
+    for boya, hora, ola in filas:  # si hay varios en la misma hora, queda el más cercano a ella
+        if hora <= fin:
+            series.setdefault(boya, {})[fin - hora] = ola
+    return series
+
+
+def crear_evolucion(serie, hace):
+    """Campos de la gráfica de la tarjeta. hace: horas desde la hora del mapa hasta ahora."""
+    if not serie:
+        return {}
+    minimo, maximo = min(serie.values()), max(serie.values())
+    abajo = math.floor(minimo)
+    arriba = max(math.ceil(maximo), abajo + 1)
+    trazo, anterior = [], None
+    for antes in sorted(serie, reverse=True):
+        punto = f"{HORAS_EVOLUCION - antes},{round((arriba - serie[antes]) / (arriba - abajo) * 100)}"
+        # Sin parte en la hora de antes no se une: la línea se corta. «h0» deja un punto.
+        trazo.append(f"L{punto}" if anterior == antes + 1 else f"M{punto}h0")
+        anterior = antes
+    campos = {"ts": "block", "tr": f"mín {_decimal(minimo)} · máx {_decimal(maximo)} m", "tt": "".join(trazo),
+              "y0": f"{_decimal(arriba)} m", "y1": f"{_decimal((arriba + abajo) / 2)} m", "y2": f"{_decimal(abajo)} m"}
+    if 0 <= hace <= HORAS_EVOLUCION:
+        campos |= {"tx": HORAS_EVOLUCION - hace, "tk": "block"}
+    for n in range(DIBUJOS_EVOLUCION):
+        centro = HORAS_EVOLUCION - n * HORAS_POR_DIBUJO
+        cercana = next((h for h in (centro, centro - 1, centro + 1, centro - 2, centro + 2) if h in serie), None)
+        if cercana is not None:
+            campos[f"o{n}"] = NUMERO_DIBUJO[grado(serie[cercana])[1]]
+    return campos
 
 
 def _repartir(partes, sitios, desde):
@@ -206,14 +322,16 @@ def _repartir(partes, sitios, desde):
                 yield parte, sitio, n, inicio, fin, lat, lon
 
 
-def crear_dibujo(partes):
-    """Una fila por boya para el navegador, con el zoom desde el que se ve y desde el que cabe su altura."""
+def crear_dibujo(partes, evolucion=None):
+    """Una fila por boya con dato de olas, con el zoom desde el que se ve y desde el que cabe su altura."""
+    evolucion = evolucion or {}
+    partes = [p for p in partes if p["ola"] is not None]
     if not partes:
         return []
     sitios = [situar(p) for p in partes]
     lat, lon = [s[0] for s in sitios], [s[1] for s in sitios]
     # Al alejar quedan las olas más altas.
-    orden = [-1 if p["ola"] is None else p["ola"] for p in partes]
+    orden = [p["ola"] for p in partes]
     codigos = [p["boya"] for p in partes]
     desde, altura = (zoom_visible(lon, lat, orden, codigos, pixeles=pixeles, zoom_minimo=2, zoom_maximo=20)
                      for pixeles in (PIXELES_HUECO, PIXELES_HUECO_ALTURA))
@@ -221,16 +339,16 @@ def crear_dibujo(partes):
         "p": [round(lon_dibujo, 4), round(lat_dibujo, 4)], "i": obtener_icon_data_cacheado(grado(p["ola"])[1]),
         "b": inicio, "f": fin,
         "d": round(max(float(desde[n]), inicio), 2), "a": round(max(float(altura[n]), inicio), 2),
-        "w": "" if p["ola"] is None else f"{_decimal(p['ola'])} m", "m": posicion(s[0], s[1]),
-        **{k: v for k, v in ficha(p, s[2]).items() if v != ""},
+        "w": f"{_decimal(p['ola'])} m", "m": posicion(s[0], s[1]),
+        **ficha(p, s[2], evolucion.get(p["boya"])),
     } for p, s, n, inicio, fin, lat_dibujo, lon_dibujo in _repartir(partes, sitios, desde)]
 
 
-def crear_valores(partes, variable, hueco):
+def crear_valores(partes, variable, hueco, evolucion=None):
     """Como crear_dibujo, con el valor de la variable y los colores de los aeropuertos. partes: las que lo miden."""
     if not partes:
         return []
-    campo = VALORES[variable][0]
+    campo, evolucion = VALORES[variable][0], evolucion or {}
     sitios = [situar(p) for p in partes]
     desde = zoom_visible([s[1] for s in sitios], [s[0] for s in sitios], [0] * len(partes), [p["boya"] for p in partes],
                          zoom_minimo=2, zoom_maximo=20, **hueco)
@@ -239,7 +357,7 @@ def crear_valores(partes, variable, hueco):
         valor = p[campo]
         fila = {"p": [round(lon, 4), round(lat, 4)], "b": inicio, "f": fin,
                 "d": round(max(float(desde[n]), inicio), 2), "m": posicion(s[0], s[1]),
-                **{k: v for k, v in ficha(p, s[2]).items() if v != ""}}
+                **ficha(p, s[2], evolucion.get(p["boya"]))}
         if variable == "Viento":
             nudos = round(valor)
             fila |= {"u": obtener_color_viento(nudos), "w": str(nudos), "g": 0, "l": 0}
@@ -259,13 +377,15 @@ def crear_valores(partes, variable, hueco):
 def preparar_dibujo(hora, descarga, variable="", etiquetas=False):
     """(dirección del archivo que pide el navegador o None, boyas, con dato). descarga: cambia con cada una."""
     partes = leer_partes(hora, VALORES[variable][0]) if variable else leer_partes(hora)
+    ahora = int(time.time()) // 3600 * 3600
+    evolucion = {boya: crear_evolucion(serie, (ahora - hora) // 3600) for boya, serie in leer_oleaje(ahora, ruta_base_boyas(), descarga).items()}
     if variable:
         from .mapa import hueco_estaciones
         con_dato = [p for p in partes if p[VALORES[variable][0]] is not None]
-        filas = crear_valores(con_dato, variable, hueco_estaciones(variable, etiquetas))
+        filas = crear_valores(con_dato, variable, hueco_estaciones(variable, etiquetas), evolucion)
     else:
         con_dato = [p for p in partes if p["ola"] is not None]
-        filas = crear_dibujo(partes)
+        filas = crear_dibujo(con_dato, evolucion)
     return (publicar(filas) if filas else None), len(partes), len(con_dato)
 
 

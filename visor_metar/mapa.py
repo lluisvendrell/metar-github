@@ -8,7 +8,7 @@ from .instantes import COLUMNAS_DF_MAPA
 from .aeropuertos import prioridades_aeropuertos
 from .aligerado import zoom_visible
 from .avisos import HTML_TARJETA_AVISO, crear_capas_avisos
-from .boyas import VALORES, crear_capas_boyas, crear_capas_valores
+from .boyas import HTML_TARJETA_BOYA, VALORES, crear_capas_boyas, crear_capas_valores
 from .ciclones import crear_capas_ciclones
 from .encuadre import vista_inicial
 from .fondo import LETRA, estilo_mapa
@@ -72,7 +72,7 @@ COLUMNAS_VARIABLE = {
 HTML_TARJETA_RAYO = leer_web("tarjeta_rayo.html")
 HTML_TARJETAS = (
     '<div style="display:block;display:{e};">' + HTML_TARJETA_ESTACION + "</div>" + HTML_TARJETA_RAYO
-    + HTML_TARJETA_AVISO
+    + HTML_TARJETA_AVISO + HTML_TARJETA_BOYA
 )
 
 
@@ -387,7 +387,7 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
         views=vistas_mapa(),
         map_style=estilo_mapa(),
         tooltip=({
-            "html": HTML_TARJETAS if mostrar_tarjetas_mapa else HTML_TARJETA_RAYO + HTML_TARJETA_AVISO,
+            "html": HTML_TARJETAS if mostrar_tarjetas_mapa else HTML_TARJETA_RAYO + HTML_TARJETA_AVISO + HTML_TARJETA_BOYA,
             "style": {
                 "backgroundColor": "rgba(30,36,46,0.88)",
                 "color": "#FFFFFF",

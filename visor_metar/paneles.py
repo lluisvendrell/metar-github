@@ -8,7 +8,7 @@ from datetime import timedelta
 import streamlit as st
 
 from .avisos import FUENTES, NIVELES
-from .boyas import FUENTE as FUENTE_BOYAS, GRADOS, SIN_OLAS, VALORES
+from .boyas import FUENTE as FUENTE_BOYAS, GRADOS, VALORES
 from .cache import obtener_icon_data_cacheado
 from .ciclones import COLOR_SIN_VIENTO, FUENTE as FUENTE_CICLONES, VIENTOS
 from .encuadre import es_movil
@@ -223,7 +223,7 @@ def mostrar_panel_boyas(mensaje_boyas, hay_boyas, variable="Símbolos"):
             return
         filas = "".join(
             f'<span><img alt="" src="{obtener_icon_data_cacheado(dibujo)["url"]}">{nombre}<em>{altura}</em></span>'
-            for nombre, altura, dibujo in [*((n, t, d) for _, n, t, d, _ in reversed(GRADOS)), (SIN_OLAS[0], "", SIN_OLAS[1])]
+            for _, nombre, altura, dibujo, _ in reversed(GRADOS)
         )
         st.markdown(
             f"""<div class="metar-leyenda">
