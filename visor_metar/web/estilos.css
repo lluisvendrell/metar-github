@@ -888,6 +888,55 @@
       box-sizing: border-box !important;
       pointer-events: none !important;
   }
+  /* Avisos oficiales: muestras de la leyenda y tarjeta, con su propio fondo como la de los rayos. */
+  .metar-aviso {
+      display: inline-block;
+      width: 11px;
+      height: 11px;
+      margin-right: 5px;
+      vertical-align: -1px;
+      border: 1.5px solid var(--nivel, #CBD5E1);
+      border-radius: 3px;
+      background: var(--nivel, #CBD5E1);
+  }
+  .metar-aviso[data-tipo="proximo"] { background: transparent; }
+  .metar-aviso[data-tipo="sin-datos"] { border-color: transparent; background: rgba(148, 163, 184, 0.38); }
+  .metar-aviso[data-tipo="ciclon"] { border-radius: 50%; }
+  .metar-leyenda .metar-leyenda-filas { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 3px 14px; }
+  .metar-trazo {
+      display: inline-block;
+      width: 20px;
+      margin-right: 5px;
+      vertical-align: 3px;
+      border-top: 2px solid #CBD5E1;
+  }
+  .metar-trazo[data-tipo="prevision"] { border-top-style: dashed; }
+  .metar-leyenda-olas { display: grid; gap: 1px; margin: 2px 0 4px; }
+  .metar-leyenda-olas span { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #CBD5E1; }
+  .metar-leyenda-olas img { width: 24px; height: 24px; margin: 0; border-radius: 0; }
+  .metar-leyenda-olas em { margin-left: auto; font-style: normal; color: #94A3B8; }
+  .tarjeta-aviso { display: none; }
+  .deck-tooltip:has(.tarjeta-aviso[data-aviso="si"]) {
+      background: none !important;
+      border: 0 !important;
+      box-shadow: none !important;
+  }
+  .tarjeta-aviso[data-aviso="si"] {
+      display: block;
+      max-width: 290px;
+      padding: 8px 11px;
+      font: 12px/1.4 var(--metar-letra);
+      color: #F8FAFC;
+      background: rgba(30, 36, 46, 0.95);
+      border: 1px solid #2E3746;
+      border-radius: 9px;
+  }
+  .tarjeta-aviso h4 { margin: 0; padding: 0; font: 700 12.5px/1.35 var(--metar-letra); color: #F8FAFC; }
+  .tarjeta-aviso p { margin: 5px 0 0; padding: 0; font: inherit; color: inherit; }
+  .tarjeta-aviso [data-hay^="{"] { display: none; }
+  .tarjeta-aviso span { color: #CBD5E1; }
+  .tarjeta-aviso-mas { display: block; margin-top: 4px; }
+  .tarjeta-aviso small { font-size: 10.5px; color: #94A3B8; }
   /* La tarjeta de un rayo es pequeña: lleva su propio fondo. */
   .tarjeta-rayo {
       display: none;
