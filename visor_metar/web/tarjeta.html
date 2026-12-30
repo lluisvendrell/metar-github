@@ -1,0 +1,69 @@
+<div style="width:272px;font-family:var(--metar-letra);overflow:hidden;border-radius:9px;">
+<div style="background:rgba(23,28,36,0.88);border-bottom:1px solid #2B3442;padding:5px 8px;">
+  <div style="display:flex;justify-content:space-between;gap:8px;font-size:10px;line-height:1.2;white-space:nowrap;">
+    <span style="color:#FF7B7B;font-weight:700;">● {oaci}</span>
+    <span style="color:#94A3B8;">{hora_metar}</span>
+  </div>
+  <div style="font-size:12px;font-weight:700;color:#F8FAFC;line-height:1.2;margin-top:1px;">{aeropuerto}</div>
+</div>
+<div style="padding:5px 8px 6px;background:rgba(30,36,46,0.88);">
+  <div style="display:flex;align-items:center;gap:7px;">
+    <img src="{fenomeno_icon_uri}" alt="" style="width:34px;height:34px;flex:none;object-fit:contain;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35));" />
+    <div style="flex:1;min-width:0;">
+      <div style="font-size:13px;font-weight:700;line-height:1.15;color:#F8FAFC;">{cielo_titulo}</div>
+      <div style="font-size:10px;line-height:1.2;color:#AAB6C5;margin-top:1px;">{cielo_detalle}</div>
+    </div>
+    <div style="flex:none;text-align:right;white-space:nowrap;">
+      <div style="font-size:22px;font-weight:700;line-height:1;{temp_style}">{temperatura_str}</div>
+      <div style="font-size:10px;line-height:1.2;margin-top:1px;{cambio_style}">{cambio_tarjeta}</div>
+    </div>
+  </div>
+  <div style="border-top:1px solid #2B3442;margin-top:5px;padding-top:4px;display:flex;justify-content:space-between;gap:6px;font-size:12px;font-weight:700;line-height:1.25;white-space:nowrap;">
+    <div>
+      <div style="font-size:9px;font-weight:400;color:#94A3B8;">Viento</div>
+      <span style="{viento_style}"><span style="display:inline-block;font-size:14px;line-height:10px;transform:rotate({viento_flecha_grados}deg);color:#38BDF8;">{viento_flecha_visible}</span> {viento_velocidad}</span> <span style="font-weight:400;{racha_style}">{viento_rachas}</span>
+    </div>
+    <div>
+      <div style="font-size:9px;font-weight:400;color:#94A3B8;">Visibilidad</div>
+      <span style="{vis_style}">{visibilidad_str}</span>
+    </div>
+    <div>
+      <div style="font-size:9px;font-weight:400;color:#94A3B8;">Humedad</div>
+      <span style="color:#F1F5F9;">{humedad_str}</span>
+    </div>
+    <div>
+      <div style="font-size:9px;font-weight:400;color:#94A3B8;">Presión</div>
+      <span style="{pres_style}">{presion_tarjeta}</span>
+    </div>
+  </div>
+  <div style="border-top:1px solid #2B3442;margin-top:5px;padding-top:4px;">
+    <div style="display:flex;justify-content:space-between;font-size:9px;line-height:1.2;color:#94A3B8;white-space:nowrap;">
+      <span style="font-weight:700;color:#CBD5E1;">{spark_titulo}</span>
+      <span style="font-variant-numeric:tabular-nums;">{spark_rango}</span>
+    </div>
+    <svg viewBox="0 0 278 50" style="display:block;display:{spark_svg_display};width:100%;margin-top:2px;overflow:visible;">
+      <line x1="{spark_plot_x0}" y1="4" x2="277" y2="4" stroke="#64748B" stroke-width=".8" opacity=".65" stroke-dasharray="3 3"/>
+      <line x1="{spark_plot_x0}" y1="20" x2="277" y2="20" stroke="#64748B" stroke-width=".8" opacity=".55" stroke-dasharray="3 3"/>
+      <line x1="{spark_plot_x0}" y1="36" x2="277" y2="36" stroke="#64748B" stroke-width=".8" opacity=".65" stroke-dasharray="3 3"/>
+      <text x="{spark_y_label_x}" y="7" fill="#CBD5E1" font-size="8.5" text-anchor="end">{spark_y_max}</text>
+      <text x="{spark_y_label_x}" y="23" fill="#CBD5E1" font-size="8.5" text-anchor="end">{spark_y_mid}</text>
+      <text x="{spark_y_label_x}" y="39" fill="#CBD5E1" font-size="8.5" text-anchor="end">{spark_y_min}</text>
+      <line x1="{spark_grid_x1}" y1="4" x2="{spark_grid_x1}" y2="36" stroke="#475569" stroke-width=".6" opacity=".4" stroke-dasharray="2 3"/>
+      <line x1="{spark_grid_x2}" y1="4" x2="{spark_grid_x2}" y2="36" stroke="#475569" stroke-width=".6" opacity=".4" stroke-dasharray="2 3"/>
+      <line x1="{spark_grid_x3}" y1="4" x2="{spark_grid_x3}" y2="36" stroke="#475569" stroke-width=".6" opacity=".4" stroke-dasharray="2 3"/>
+      <polygon points="{spark_area_pts}" fill="{spark_fill}"/>
+      <polyline fill="none" stroke="{spark_stroke}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" points="{spark_poly_pts}"/>
+      <circle cx="{spark_ultimo_x}" cy="{spark_ultimo_y}" r="2.6" fill="{spark_stroke}" stroke="#151A22" stroke-width="1"/>
+      <line x1="{spark_cursor_x}" y1="2" x2="{spark_cursor_x}" y2="38" stroke="#F43F5E" stroke-width="1.6" opacity=".95" style="display:{spark_cursor_display};"/>
+      <circle cx="{spark_cursor_x}" cy="{spark_cursor_y}" r="3.4" fill="#F43F5E" stroke="#FFE4E6" stroke-width="1.1" style="display:{spark_cursor_display};"/>
+      <text x="{spark_plot_x0}" y="47" fill="#94A3B8" font-size="8.5" text-anchor="start">−36 h</text>
+      <text x="{spark_grid_x1}" y="47" fill="#94A3B8" font-size="8.5" text-anchor="middle">−27 h</text>
+      <text x="{spark_grid_x2}" y="47" fill="#94A3B8" font-size="8.5" text-anchor="middle">−18 h</text>
+      <text x="{spark_grid_x3}" y="47" fill="#94A3B8" font-size="8.5" text-anchor="middle">−9 h</text>
+      <text x="{spark_grid_x4}" y="47" fill="#94A3B8" font-size="8.5" text-anchor="end">Ahora</text>
+    </svg>
+    <div style="display:{spark_vacio_display};font-size:10px;color:#64748B;">{spark_vacio_texto}</div>
+  </div>
+  <div style="border-top:1px solid #2B3442;margin-top:4px;padding-top:4px;font-size:10px;line-height:1.25;color:#CBD5E1;overflow-wrap:anywhere;">{metar}</div>
+</div>
+</div>

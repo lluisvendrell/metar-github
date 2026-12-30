@@ -1,0 +1,1215 @@
+  /* Colores y medidas de toda la interfaz. */
+  :root {
+      --metar-fondo: rgba(11, 16, 27, 0.86);
+      --metar-linea: rgba(148, 170, 205, 0.16);
+      --metar-realce: rgba(148, 170, 205, 0.12);
+      --metar-texto: #E8EDF5;
+      --metar-tenue: #97A4B8;
+      --metar-acento: #38BDF8;
+      --metar-hora: #F0525A;  /* hora elegida en la barra inferior */
+      --metar-radar: #7DD3FC;
+      --metar-rayos: #FACC15;
+      --metar-satelite: #B794F6;
+      --metar-panel: 296px;
+      --metar-borde: 12px;
+      --metar-letra: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  /* Una sola letra en todo el programa. Los iconos de Streamlit son una letra aparte. */
+  body, body *:not([data-testid="stIconMaterial"]) {
+      font-family: var(--metar-letra);
+  }
+  html, body, .stApp,
+  [data-testid="stAppViewContainer"],
+  [data-testid="stMain"],
+  [data-testid="stMainBlockContainer"] {
+      background: #0B101B !important;
+  }
+  header[data-testid="stHeader"] {
+      background: transparent !important;
+      border: none !important;
+      pointer-events: none !important;
+  }
+  [data-testid="stToolbar"],
+  [data-testid="stDecoration"],
+  [data-testid="stStatusWidget"] {
+      display: none !important;
+  }
+  /* El panel se reabre con el botón ☰ de hud.html, que pulsa este por dentro. */
+  [data-testid="stExpandSidebarButton"],
+  [data-testid="stSidebarCollapsedControl"] {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      position: fixed !important;
+      top: 12px !important;
+      left: 12px !important;
+  }
+  /* Los componentes HTML auxiliares (teclado, popup y animaciones) son
+     iframes de 1 px. La regla global evita que alguno capture clics si
+     Streamlit lo monta fuera de stMain tras seleccionar una región/país. */
+  iframe[height="1"],
+  iframe[height="1px"],
+  [data-testid="stMain"] iframe[height="1"] {
+      position: fixed !important;
+      width: 1px !important;
+      height: 1px !important;
+      min-width: 1px !important;
+      min-height: 1px !important;
+      max-width: 1px !important;
+      max-height: 1px !important;
+      pointer-events: none !important;
+      opacity: 0 !important;
+  }
+
+
+  /* ---- Fondo común de los paneles que flotan sobre el mapa ---- */
+  .metar-vidrio,
+  .metar-estado,
+  #metar-aviso-zona,
+  [data-testid="stSidebar"][data-collapsed="false"] {
+      background: var(--metar-fondo) !important;
+      -webkit-backdrop-filter: blur(14px);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--metar-linea) !important;
+      border-radius: 14px !important;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+      color: var(--metar-texto);
+      font-family: var(--metar-letra);
+      box-sizing: border-box;
+  }
+
+  /* ---- Panel lateral ---- */
+  [data-testid="stSidebar"] {
+      position: fixed !important;
+      z-index: 10000 !important;
+      top: var(--metar-borde) !important;
+      left: var(--metar-borde) !important;
+      transition: none !important;
+  }
+  [data-testid="stSidebar"][data-collapsed="false"] {
+      width: var(--metar-panel) !important;
+      min-width: 0 !important;
+      max-width: calc(100vw - 24px) !important;
+      max-height: calc(100vh - 24px) !important;
+      overflow: hidden !important;
+      display: flex !important;
+  }
+  [data-testid="stSidebar"][data-collapsed="true"] {
+      visibility: hidden !important;
+  }
+  [data-testid="stSidebar"] :has(> [data-testid="stSidebarResizeHandle"]) {
+      display: none !important;
+  }
+  [data-testid="stSidebarContent"] {
+      width: 100% !important;
+      height: auto !important;
+      overflow-y: auto !important;
+      padding: 0 !important;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 170, 205, 0.3) transparent;
+  }
+  [data-testid="stSidebarHeader"] {
+      position: absolute !important;
+      top: 9px;
+      right: 10px;
+      z-index: 2;
+      height: auto !important;
+      width: auto !important;
+      min-height: 0 !important;
+      padding: 0 !important;
+      margin: 0 !important;
+  }
+  [data-testid="stSidebarCollapseButton"] {
+      visibility: visible !important;
+      opacity: 1 !important;
+  }
+  [data-testid="stSidebarCollapseButton"] button {
+      color: var(--metar-tenue) !important;
+      background: transparent !important;
+      border: 0 !important;
+      border-radius: 8px !important;
+  }
+  [data-testid="stSidebarCollapseButton"] button span {
+      color: inherit !important;
+  }
+  [data-testid="stSidebarCollapseButton"] button:hover {
+      background: var(--metar-realce) !important;
+      color: var(--metar-texto) !important;
+  }
+  [data-testid="stSidebarUserContent"] {
+      padding: 13px 14px 12px !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {
+      gap: 0 !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stMarkdownContainer"],
+  [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+      margin: 0 !important;
+      font-family: var(--metar-letra);
+      color: inherit;
+  }
+  [data-testid="stSidebar"] [data-testid="stElementContainer"]:has(iframe) {
+      display: none !important;
+  }
+  .metar-marca {
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 20px;
+      color: var(--metar-texto);
+      padding-bottom: 12px;
+  }
+  .metar-marca span {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--metar-tenue);
+      margin-left: 4px;
+  }
+  .metar-seccion {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--metar-tenue);
+      line-height: 16px;
+      padding: 12px 0 5px;
+  }
+  [data-testid="stSidebar"] .st-key-seccion_capas,
+  [data-testid="stSidebar"] .st-key-seccion_opciones {
+      border-top: 1px solid var(--metar-linea);
+      margin-top: 12px;
+  }
+  /* Buscador */
+  [data-testid="stSidebar"] [data-testid="stTextInput"] [data-baseweb="input"],
+  [data-testid="stSidebar"] [data-testid="stTextInputRootElement"] {
+      background: rgba(148, 170, 205, 0.10) !important;
+      border: 1px solid transparent !important;
+      border-radius: 9px !important;
+      height: 36px !important;
+      min-height: 0 !important;
+      box-shadow: none !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stTextInputRootElement"]:focus-within {
+      border-color: var(--metar-acento) !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stTextInput"] [data-baseweb="base-input"] {
+      background: transparent !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stTextInput"] input {
+      background: transparent !important;
+      color: var(--metar-texto) !important;
+      caret-color: var(--metar-texto) !important;
+      font: 13px var(--metar-letra) !important;
+      padding: 0 11px !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stTextInput"] input::placeholder {
+      color: var(--metar-tenue) !important;
+      -webkit-text-fill-color: var(--metar-tenue);
+      opacity: 1;
+  }
+  [data-testid="stSidebar"] [data-testid="InputInstructions"] {
+      display: none !important;
+  }
+  /* Filas: variables y resultados de la búsqueda */
+  [data-testid="stSidebar"] .stButton > button,
+  [data-testid="stSidebar"] [data-testid="stButton"] button,
+  .metar-hud-variables button {
+      display: flex !important;
+      justify-content: flex-start !important;
+      align-items: center;
+      width: 100% !important;
+      min-height: 31px !important;
+      height: auto !important;
+      padding: 4px 9px !important;
+      background: transparent !important;
+      border: 0 !important;
+      border-radius: 8px !important;
+      box-shadow: none !important;
+      color: var(--metar-texto) !important;
+      font: 500 13px/1.3 var(--metar-letra) !important;
+      text-align: left !important;
+      cursor: pointer;
+      transition: background 0.12s;
+  }
+  [data-testid="stSidebar"] .stButton button > div {
+      justify-content: flex-start !important;
+      width: 100%;
+  }
+  [data-testid="stSidebar"] .stButton button p {
+      display: flex;
+      align-items: center;
+      font: inherit !important;
+      text-align: left !important;
+  }
+  .metar-var-svg {
+      display: inline-flex;
+      margin-right: 10px;
+      color: var(--metar-tenue);
+  }
+  [data-testid="stSidebar"] .stButton button:hover,
+  .metar-hud-variables button:hover {
+      background: var(--metar-realce) !important;
+  }
+  [data-testid="stSidebar"] .stButton button[data-activa="true"],
+  .metar-hud-variables button[data-activa="true"] {
+      background: rgba(56, 189, 248, 0.17) !important;
+      color: #FFFFFF !important;
+      font-weight: 600 !important;
+  }
+  [data-activa="true"] .metar-var-svg {
+      color: var(--metar-acento);
+  }
+  [data-testid="stSidebar"] button:focus-visible,
+  .metar-vidrio button:focus-visible,
+  #metar-reabrir-sidebar-btn:focus-visible {
+      outline: 2px solid var(--metar-acento) !important;
+      outline-offset: 1px;
+  }
+  /* Interruptores: texto a la izquierda, palanca a la derecha */
+  [data-testid="stSidebar"] [data-testid="stElementContainer"]:has([data-testid="stCheckbox"]),
+  [data-testid="stSidebar"] [data-testid="stCheckbox"] {
+      width: 100% !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stCheckbox"] label {
+      display: flex !important;
+      flex-direction: row-reverse !important;
+      align-items: center !important;
+      width: 100% !important;
+      min-height: 30px;
+      gap: 10px;
+      padding: 0 !important;
+      margin: 0 !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stCheckbox"] [data-testid="stWidgetLabel"] {
+      flex: 1;
+      padding: 0 !important;
+      color: var(--metar-texto) !important;
+      align-items: center;
+  }
+  [data-testid="stSidebar"] [data-testid="stCheckbox"] p {
+      font-size: 13px !important;
+      color: var(--metar-texto) !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stTooltipIcon"] button {
+      color: var(--metar-tenue) !important;
+      background: transparent !important;
+      opacity: 0.75;
+  }
+  [data-testid="stSidebar"] [data-testid="stTooltipIcon"] svg {
+      width: 13px;
+      height: 13px;
+      stroke: var(--metar-tenue) !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stCheckbox"] label > div:not([data-testid]) {
+      flex-shrink: 0;
+      margin: 0 !important;
+      background: rgba(148, 170, 205, 0.28) !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stCheckbox"] label:has(input:checked) > div:not([data-testid]) {
+      background: var(--metar-acento) !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stCheckbox"] label > div:not([data-testid]) > div {
+      background: #FFFFFF !important;
+  }
+  [data-testid="stSidebar"] [data-testid="stCheckbox"] label:has(input:disabled) {
+      opacity: 0.5;
+  }
+  [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+  [data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
+      font-size: 11.5px !important;
+      line-height: 1.4 !important;
+      color: var(--metar-tenue) !important;
+      opacity: 1 !important;
+  }
+
+  /* ---- Leyendas ---- */
+  .metar-leyenda {
+      font-family: var(--metar-letra);
+      padding: 7px 0 4px;
+      color: var(--metar-texto);
+  }
+  .metar-leyenda-titulo {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 12px;
+      line-height: 16px;
+  }
+  .metar-leyenda-titulo span {
+      font-size: 11px;
+      color: var(--metar-tenue);
+  }
+  .metar-leyenda-barra {
+      height: 8px;
+      border-radius: 99px;
+      margin: 5px 0 4px;
+  }
+  .metar-leyenda-marcas {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
+      color: var(--metar-texto);
+      white-space: nowrap;
+  }
+  .metar-leyenda-bloques {
+      display: flex;
+      gap: 3px;
+      margin: 6px 0 2px;
+      font-size: 10.5px;
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+  }
+  .metar-leyenda-bloques span {
+      flex: 1;
+  }
+  .metar-leyenda-bloques i {
+      display: block;
+      height: 8px;
+      border-radius: 3px;
+      margin-bottom: 4px;
+  }
+  .metar-leyenda-nota,
+  .metar-fuente {
+      font-size: 11px;
+      line-height: 1.35;
+      color: var(--metar-tenue);
+      margin-top: 4px;
+  }
+  .metar-fuente {
+      font-size: 10px;
+  }
+  /* Tipo de imagen de satélite */
+  [data-testid="stSidebar"] .st-key-seccion_satelite button {
+      min-height: 0 !important;
+      height: 28px !important;
+      padding: 0 4px !important;
+      background: rgba(148, 170, 205, 0.10) !important;
+      border-color: transparent !important;
+      color: var(--metar-tenue) !important;
+      box-shadow: none !important;
+  }
+  [data-testid="stSidebar"] .st-key-seccion_satelite button p {
+      font-size: 12px !important;
+  }
+  [data-testid="stSidebar"] .st-key-seccion_satelite button[aria-checked="true"],
+  [data-testid="stSidebar"] .st-key-seccion_satelite button[kind$="Active"] {
+      background: rgba(56, 189, 248, 0.22) !important;
+      color: var(--metar-texto) !important;
+  }
+  .metar-rayo {
+      display: inline-block;
+      width: 13px;
+      height: 13px;
+      vertical-align: -2px;
+      clip-path: polygon(58% 5%, 20% 56%, 44% 56%, 34% 95%, 80% 39%, 53% 39%);
+  }
+
+  /* ---- Resumen, arriba a la derecha ---- */
+  .metar-estado {
+      display: flex;
+      gap: 16px;
+      padding: 0 14px;
+      height: 34px;
+      align-items: center;
+      border-radius: 99px !important;
+      font-size: 12px;
+      white-space: nowrap;
+  }
+  .metar-estado[hidden] {
+      display: none;
+  }
+  .metar-estado i {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      margin-right: 7px;
+      background: #FBBF24;
+  }
+  .metar-estado i[data-ok="1"] {
+      background: #34D399;
+  }
+  .metar-atraso {
+      position: fixed;
+      z-index: 1000000;
+      top: 58px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: max-content;
+      max-width: calc(100vw - 24px);
+      box-sizing: border-box;
+      padding: 8px 16px;
+      border-radius: 10px;
+      background: #B45309;
+      color: #FFFFFF;
+      font: 13px/1.4 var(--metar-letra);
+      text-align: center;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  }
+  [data-metar-panel="abierto"] .metar-atraso {
+      left: calc(50% + 154px);
+      max-width: calc(100vw - var(--metar-panel) - 48px);
+  }
+  body:has(.metar-atraso) #metar-aviso-zona {
+      top: 104px;
+  }
+  #metar-aviso-zona {
+      position: fixed;
+      top: 58px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 9500;
+      padding: 7px 15px;
+      font-size: 12px;
+      pointer-events: none;
+  }
+  [data-metar-panel="abierto"] #metar-aviso-zona {
+      left: calc(50% + 150px);
+  }
+
+  /* ---- Barra inferior: hora del mapa ---- */
+  #metar-linea-tiempo {
+      position: fixed;
+      z-index: 9500;
+      bottom: 28px;
+      left: var(--metar-borde);
+      right: var(--metar-borde);
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 9px 14px 7px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+  }
+  [data-metar-panel="abierto"] #metar-linea-tiempo {
+      left: calc(var(--metar-panel) + 2 * var(--metar-borde));
+  }
+  .metar-lt-botones {
+      display: flex;
+      gap: 4px;
+  }
+  #metar-linea-tiempo button {
+      height: 30px;
+      min-width: 30px;
+      padding: 0 9px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--metar-realce);
+      color: var(--metar-texto);
+      font: 500 12px var(--metar-letra);
+      cursor: pointer;
+  }
+  #metar-linea-tiempo button:hover:not(:disabled) {
+      background: rgba(148, 170, 205, 0.24);
+  }
+  #metar-linea-tiempo button[data-pulsado] {
+      background: rgba(56, 189, 248, 0.4);
+  }
+  #metar-linea-tiempo button:disabled {
+      opacity: 0.4;
+      cursor: default;
+  }
+  .metar-lt-hora {
+      display: flex;
+      flex-direction: column;
+      width: 116px;
+      flex-shrink: 0;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      line-height: 17px;
+  }
+  .metar-lt-hora b {
+      font-size: 13px;
+      font-weight: 650;
+  }
+  .metar-lt-hora span {
+      font-size: 11.5px;
+      color: #FBBF24;
+  }
+  .metar-lt-hora span[data-ultimo="true"] {
+      color: #5EE0AE;
+  }
+  .metar-lt-eje {
+      flex: 1;
+      min-width: 120px;
+      container-type: inline-size;
+  }
+  /* Horas con datos de radar y de rayos, alineadas con el deslizador. */
+  .metar-lt-eje .metar-time-range {
+      --metar-acento: var(--metar-hora);
+      --tirador: 12px;
+      --halo: 2px;
+      margin: 5px 0 6px !important;  /* las líneas empiezan donde acaba el halo */
+  }
+  .metar-lt-cobertura {
+      display: grid;
+      gap: 1px;
+      margin-bottom: 3px;  /* aire sobre los números */
+      padding: 0 6px;  /* medio tirador: su centro no llega a los extremos */
+  }
+  .metar-lt-cobertura > div {
+      position: relative;
+      height: 2px;
+  }
+  .metar-lt-cobertura i {
+      position: absolute;
+      top: 0;
+      height: 2px;
+      min-width: 2px;
+      border-radius: 1px;
+  }
+  #metar-hud-horas-radar i {
+      background: var(--metar-radar);
+  }
+  #metar-hud-horas-rayos i {
+      background: var(--metar-rayos);
+  }
+  #metar-hud-horas-satelite i {
+      background: var(--metar-satelite);
+  }
+  /* La tercera línea sale del aire que hay encima y debajo: la barra no crece. */
+  .metar-lt-cobertura:not([data-satelite]) #metar-hud-horas-satelite {
+      display: none;
+  }
+  .metar-lt-cobertura[data-satelite] {
+      margin: -1px 0 1px;
+  }
+  #metar-hud-horas-satelite i[data-parcial],
+  #metar-hud-horas-rayos i[data-parcial] {
+      opacity: 0.5;
+  }
+  .metar-lt-marcas {
+      display: flex;
+      justify-content: space-between;
+      position: relative;
+      font-size: 10.5px;
+      line-height: 12px;
+      color: var(--metar-tenue);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+  }
+  /* −24 h y −12 h, en su sitio exacto del eje. */
+  .metar-lt-marcas [data-horas] {
+      position: absolute;
+      left: calc(6px + (100% - 12px) * (36 - var(--horas)) / 36);
+      transform: translateX(-50%);
+  }
+  @container (max-width: 235px) {
+      .metar-lt-marcas [data-horas="24"] {
+          display: none;
+      }
+  }
+  #metar-radar-bucle-host {
+      border-left: 1px solid var(--metar-linea);
+      padding-left: 14px;
+      flex-shrink: 0;
+  }
+  #metar-radar-bucle {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+  }
+  #metar-radar-bucle > div {
+      display: flex;
+      flex-direction: column;
+      width: 126px;
+      margin-left: 4px;
+  }
+  /* Con el satélite encendido se elige qué animar; en marcha, ese sitio es para la hora. */
+  #metar-radar-bucle:not([data-elegir]) [data-bucle="fuentes"],
+  #metar-radar-bucle[data-nota] [data-bucle="fuentes"],
+  #metar-radar-bucle[data-elegir] [data-bucle="texto"] {
+      display: none;
+  }
+  #metar-radar-bucle [data-bucle="fuentes"] {
+      display: flex;
+      gap: 2px;
+      margin-left: -4px;
+  }
+  #metar-linea-tiempo #metar-radar-bucle [data-fuente] {
+      height: 22px;
+      min-width: 0;
+      padding: 0 8px;
+      background: none;
+      color: var(--metar-tenue);
+      font-size: 11.5px;
+  }
+  #metar-linea-tiempo #metar-radar-bucle [data-fuente][aria-pressed="true"] {
+      background: var(--metar-realce);
+      color: var(--metar-texto);
+  }
+  #metar-radar-bucle [data-bucle="aviso"] {
+      color: #FBBF24;
+      white-space: normal;
+  }
+  #metar-radar-bucle[data-estado="parado"] [data-bucle="parar"],
+  #metar-radar-bucle[data-estado="parado"] .metar-time-range {
+      display: none !important;
+  }
+  .metar-time-range {
+      --avance: 100%;
+      --tirador: 14px;
+      --halo: 3px;
+      -webkit-appearance: none !important;
+      appearance: none !important;
+      display: block !important;
+      width: 100% !important;
+      height: 4px !important;
+      margin: 7px 0 5px !important;
+      border-radius: 99px !important;
+      outline: none;
+      cursor: pointer;
+      background: linear-gradient(90deg, var(--metar-acento) var(--avance), rgba(148, 170, 205, 0.28) var(--avance));
+  }
+  .metar-time-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: var(--tirador);
+      height: var(--tirador);
+      border: 0;
+      border-radius: 50%;
+      background: #FFFFFF;
+      box-shadow: 0 0 0 var(--halo) color-mix(in srgb, var(--metar-acento) 35%, transparent);
+  }
+  .metar-time-range::-moz-range-thumb {
+      width: var(--tirador);
+      height: var(--tirador);
+      border: 0;
+      border-radius: 50%;
+      background: #FFFFFF;
+      box-shadow: 0 0 0 var(--halo) color-mix(in srgb, var(--metar-acento) 35%, transparent);
+  }
+  .metar-time-range:focus-visible::-webkit-slider-thumb {
+      box-shadow: 0 0 0 4px var(--metar-acento);
+  }
+
+  /* ---- Con el panel plegado ---- */
+  #metar-hud-colapsado {
+      position: fixed;
+      z-index: 9500;
+      top: var(--metar-borde);
+      left: var(--metar-borde);
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+      font-family: var(--metar-letra);
+  }
+  #metar-hud-colapsado[hidden],
+  #metar-hud-leyenda[hidden],
+  #metar-hud-leyenda:empty {
+      display: none;
+  }
+  .metar-hud-fila {
+      display: flex;
+      gap: 8px;
+  }
+  #metar-reabrir-sidebar-btn {
+      width: 40px;
+      height: 38px;
+      font-size: 16px;
+      cursor: pointer;
+  }
+  #metar-hud-select-pais {
+      width: 220px;
+      height: 38px;
+      padding: 0 13px;
+      font-size: 13px;
+      outline: none;
+  }
+  #metar-hud-select-pais::placeholder {
+      color: var(--metar-tenue);
+      opacity: 1;
+  }
+  #metar-hud-select-pais:focus {
+      border-color: var(--metar-acento) !important;
+  }
+  .metar-hud-variables {
+      width: 170px;
+      padding: 5px;
+  }
+  .metar-hud-etiquetas {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 5px 9px 0;
+      padding: 7px 0 4px;
+      border-top: 1px solid var(--metar-linea);
+      font-size: 12.5px;
+      cursor: pointer;
+  }
+  .metar-hud-etiquetas input {
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      accent-color: var(--metar-acento);
+  }
+  #metar-hud-leyenda {
+      position: fixed;
+      z-index: 9500;
+      left: var(--metar-borde);
+      bottom: 28px;
+      width: 256px;
+      padding: 10px 13px;
+  }
+
+  [data-stale="true"],
+  .stDeckGlJsonChart,
+  [data-testid="stDeckGlJsonChart"] {
+      opacity: 1 !important;
+      transition: none !important;
+  }
+  /* ---- Mapa: ocupa toda la ventana, por debajo de los paneles ---- */
+  [data-testid="stMainBlockContainer"] {
+      padding: 0 !important;
+      max-width: 100% !important;
+      height: 100vh !important;
+  }
+  [data-testid="stMain"] {
+      overflow: hidden !important;
+  }
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] {
+      height: 100% !important;
+      position: relative !important;
+      gap: 0 !important;
+  }
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > :has([data-testid="stDeckGlJsonChart"]) {
+      flex: 1 1 0 !important;
+      min-height: 300px !important;
+      height: auto !important;
+  }
+  [data-testid="stMainBlockContainer"] [data-testid="stFullScreenFrame"]:has([data-testid="stDeckGlJsonChart"]),
+  [data-testid="stMainBlockContainer"] [data-testid="stDeckGlJsonChart"] {
+      height: 100% !important;
+  }
+  /* El resto son piezas invisibles o flotantes: no le quitan sitio. */
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > :has([data-testid="stDeckGlJsonChart"]) ~ * {
+      position: absolute !important;
+      bottom: 0;
+  }
+  [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"] > :has(.metar-estado) {
+      position: absolute !important;
+      top: var(--metar-borde);
+      right: 56px;
+      width: auto !important;
+      z-index: 9000;
+  }
+  [data-testid="stMain"] [data-testid="stMarkdownContainer"]:has(.metar-estado) {
+      margin: 0 !important;
+  }
+  /* Botones de zoom y créditos del mapa */
+  .mapboxgl-ctrl-group {
+      background: var(--metar-fondo) !important;
+      border: 1px solid var(--metar-linea) !important;
+      border-radius: 10px !important;
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38) !important;
+      overflow: hidden;
+  }
+  .mapboxgl-ctrl-group button {
+      width: 32px !important;
+      height: 32px !important;
+      background: transparent !important;
+  }
+  .mapboxgl-ctrl-group button + button {
+      border-top: 1px solid var(--metar-linea) !important;
+  }
+  .mapboxgl-ctrl-group button:hover {
+      background: var(--metar-realce) !important;
+  }
+  .mapboxgl-ctrl-group .mapboxgl-ctrl-icon {
+      filter: invert(1);
+  }
+  .mapboxgl-ctrl-group button.mapboxgl-ctrl-icon {
+      filter: none;
+  }
+  .mapboxgl-ctrl.mapboxgl-ctrl-attrib {
+      background: rgba(11, 16, 27, 0.6) !important;
+      color: #B4BFCE !important;
+      font: 11px var(--metar-letra) !important;
+  }
+  .mapboxgl-ctrl-attrib a {
+      color: inherit !important;
+  }
+  /* Barra de carga */
+  [data-testid="stLayoutWrapper"]:has(> .st-key-espera_visor) {
+      position: absolute !important;
+      width: 100% !important;
+  }
+  .st-key-espera_visor {
+      position: absolute !important;
+      top: 58px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(360px, 90%) !important;
+      z-index: 9001;
+      padding: 10px 16px !important;
+      box-sizing: border-box;
+      background: var(--metar-fondo);
+      border: 1px solid var(--metar-linea);
+      border-radius: 14px;
+      pointer-events: none;
+  }
+
+  /* ---- Ventanas estrechas o bajas ---- */
+  @media (max-width: 1430px) {
+      #metar-hud-leyenda {
+          bottom: 100px;
+      }
+  }
+  @media (max-width: 1100px) {
+      #metar-linea-tiempo {
+          flex-wrap: wrap;
+          gap: 6px 14px;
+      }
+      .metar-lt-eje {
+          order: 9;
+          flex-basis: 100%;
+      }
+      #metar-radar-bucle-host {
+          margin-left: auto;
+      }
+      #metar-hud-leyenda {
+          bottom: 132px;
+      }
+  }
+  /* hud.html (colocarTarjetas) sitúa la tarjeta junto al cursor.
+     Los contenedores del mapa permiten que sobresalga de sus límites. */
+  [data-testid="stDeckGlJsonChart"] {
+      overflow: visible !important;
+  }
+  [data-testid="stDeckGlJsonChart"] .deck-tooltip,
+  .deck-tooltip {
+      /* La tarjeta puede sobresalir del mapa, pero nunca debe interceptar
+         clics destinados a los controles de Streamlit situados debajo. */
+      position: fixed !important;
+      z-index: 2147483000 !important;
+      margin: -24px 0 0 -6px !important;
+      max-height: calc(100vh - 16px) !important;
+      overflow-y: auto !important;
+      box-sizing: border-box !important;
+      pointer-events: none !important;
+  }
+  /* La tarjeta de un rayo es pequeña: lleva su propio fondo. */
+  .tarjeta-rayo {
+      display: none;
+  }
+  .deck-tooltip:has(.tarjeta-rayo[data-rayo="si"]) {
+      background: none !important;
+      border: 0 !important;
+      box-shadow: none !important;
+  }
+  .tarjeta-rayo[data-rayo="si"] {
+      display: block;
+      padding: 7px 10px;
+      font-family: var(--metar-letra);
+      white-space: nowrap;
+      background: rgba(30, 36, 46, 0.94);
+      border: 1px solid #2E3746;
+      border-radius: 9px;
+  }
+
+  /* ---- Teléfono, de pie o tumbado (la misma condición que esMovil en hud.html) ----
+     Arriba: ☰ y país; debajo, las variables en una tira que se desliza. Abajo, la hora.
+     El panel se abre encima de todo y se cierra al tocar fuera o elegir un resultado. */
+  @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+      html, body {
+          overscroll-behavior: none;  /* arrastrar el mapa no recarga la página */
+      }
+      [data-testid="stMainBlockContainer"] {
+          height: 100dvh !important;  /* sin contar la barra de direcciones */
+      }
+      button, input, label {
+          touch-action: manipulation;
+      }
+
+      /* Panel */
+      [data-testid="stSidebar"][data-collapsed="false"] {
+          width: min(360px, calc(100vw - 24px)) !important;
+          max-height: calc(100dvh - 24px) !important;
+      }
+      [data-metar-panel="abierto"] #metar-linea-tiempo {
+          visibility: hidden;
+      }
+      [data-testid="stSidebar"] .st-key-seccion_variable {
+          display: none !important;  /* ya están en la tira */
+      }
+      [data-testid="stSidebarHeader"] {
+          top: 4px;
+          right: 6px;
+      }
+      [data-testid="stSidebarCollapseButton"] button {
+          width: 42px !important;
+          height: 42px !important;
+      }
+      [data-testid="stSidebar"] [data-testid="stTextInput"] [data-baseweb="input"],
+      [data-testid="stSidebar"] [data-testid="stTextInputRootElement"] {
+          height: 44px !important;
+      }
+      /* Con menos de 16 px, el iPhone amplía la página al escribir. */
+      [data-testid="stSidebar"] [data-testid="stTextInput"] input {
+          font-size: 16px !important;
+      }
+      [data-testid="stSidebar"] .stButton > button,
+      [data-testid="stSidebar"] [data-testid="stButton"] button {
+          min-height: 42px !important;
+          font-size: 14px !important;
+      }
+      [data-testid="stSidebar"] [data-testid="stCheckbox"] label {
+          min-height: 40px;
+      }
+      [data-testid="stSidebar"] [data-testid="stCheckbox"] p {
+          font-size: 14px !important;
+      }
+      [data-testid="stSidebar"] .st-key-seccion_satelite button {
+          height: 36px !important;
+      }
+
+      /* Arriba */
+      #metar-hud-colapsado {
+          right: var(--metar-borde);
+          align-items: stretch;
+      }
+      #metar-reabrir-sidebar-btn {
+          width: 46px;
+          height: 42px;
+          flex-shrink: 0;
+      }
+      #metar-hud-select-pais {
+          flex: 1;
+          width: auto;
+          min-width: 0;
+          height: 42px;
+          font-size: 16px;
+      }
+      .metar-hud-variables {
+          display: flex;
+          align-items: center;
+          gap: 2px;
+          width: auto;
+          padding: 4px;
+          overflow-x: auto;
+          overscroll-behavior-x: contain;
+          scrollbar-width: none;
+          position: relative;
+      }
+      .metar-hud-variables::-webkit-scrollbar {
+          display: none;
+      }
+      .metar-hud-variables button {
+          width: auto !important;
+          flex-shrink: 0;
+          min-height: 36px !important;
+          padding: 4px 11px !important;
+          white-space: nowrap;
+      }
+      .metar-hud-variables .metar-var-svg {
+          margin-right: 6px;
+      }
+      .metar-hud-etiquetas {
+          flex-shrink: 0;
+          gap: 8px;
+          min-height: 36px;
+          margin: 0 0 0 5px;
+          padding: 0 9px 0 13px;
+          border-top: 0;
+          border-left: 1px solid var(--metar-linea);
+          font-size: 13px;
+      }
+      .metar-hud-etiquetas input {
+          width: 18px;
+          height: 18px;
+      }
+      .metar-estado {
+          display: none;
+      }
+      .mapboxgl-ctrl-group {
+          margin-top: 98px;  /* debajo de la tira */
+      }
+      .mapboxgl-ctrl-group button {
+          width: 38px !important;
+          height: 38px !important;
+      }
+      .metar-atraso,
+      #metar-aviso-zona,
+      .st-key-espera_visor {
+          top: 114px;
+      }
+      [data-metar-panel="abierto"] .metar-atraso {
+          display: none;
+      }
+      [data-metar-panel="abierto"] #metar-aviso-zona {
+          left: 50%;
+      }
+      body:has(.metar-atraso) #metar-aviso-zona {
+          top: 160px;
+      }
+
+      /* Hora: fila de botones y fila del deslizador. El bucle en marcha, en la suya. */
+      #metar-linea-tiempo {
+          bottom: 26px;
+          max-width: none;
+          flex-wrap: wrap;
+          gap: 6px 8px;
+          padding: 9px 11px 7px;
+      }
+      #metar-linea-tiempo button {
+          height: 40px;
+          min-width: 42px;
+          font-size: 13px;
+      }
+      .metar-lt-botones {
+          display: contents;
+      }
+      .metar-lt-botones button span {
+          display: none;
+      }
+      .metar-lt-hora {
+          order: 1;
+          width: auto;
+          min-width: 106px;
+          text-align: center;
+      }
+      [data-tiempo="ArrowRight"] {
+          order: 2;
+      }
+      [data-tiempo="5"] {
+          order: 6;
+      }
+      #metar-linea-tiempo:has([data-ultimo="true"]) [data-tiempo="5"] {
+          display: none;  /* ya se está en la última hora */
+      }
+      #metar-radar-bucle-host {
+          order: 3;
+          margin-left: auto;
+          padding-left: 0;
+          border-left: 0;
+      }
+      #metar-radar-bucle[data-estado="parado"]:not([data-elegir]) > div {
+          width: 62px;
+          margin-left: 0;
+          white-space: normal;
+          line-height: 14px;
+      }
+      #metar-radar-bucle-host:has([data-estado]:not([data-estado="parado"])),
+      #metar-radar-bucle-host:has([data-elegir]) {
+          order: 4;
+          flex-basis: 100%;
+      }
+      #metar-linea-tiempo #metar-radar-bucle [data-fuente] {
+          height: 38px;
+          padding: 0 13px;
+          font-size: 13px;
+      }
+      #metar-radar-bucle:not([data-estado="parado"]) > div,
+      #metar-radar-bucle[data-elegir] > div {
+          flex: 1;
+          width: auto;
+      }
+      .metar-lt-eje {
+          order: 5;
+          flex: 1 1 160px;
+      }
+      /* Más alto de lo que se ve, para acertar con el dedo. */
+      .metar-time-range,
+      .metar-lt-eje .metar-time-range {
+          --tirador: 18px;
+          --halo: 2px;
+          height: 26px !important;
+          margin: 0 !important;
+          border-radius: 0 !important;
+          background-size: 100% 4px;
+          background-position: center;
+          background-repeat: no-repeat;
+      }
+      .metar-lt-cobertura {
+          padding: 0 9px;
+      }
+      .metar-lt-marcas [data-horas] {
+          left: calc(9px + (100% - 18px) * (36 - var(--horas)) / 36);
+      }
+
+      /* Leyenda de la variable, pegada a la barra (--metar-barra: su alto, lo pone hud.html) */
+      #metar-hud-leyenda {
+          left: var(--metar-borde);
+          bottom: calc(var(--metar-barra, 104px) + 34px);
+          width: min(270px, calc(100vw - 24px));
+          padding: 5px 11px;
+      }
+
+      /* La tarjeta, con la letra más grande */
+      .deck-tooltip {
+          max-width: none !important;
+      }
+      .deck-tooltip > div:not(.tarjeta-rayo) {
+          zoom: 1.24;
+      }
+      .deck-tooltip > .tarjeta-rayo {
+          zoom: 1.2;
+      }
+  }
+  @media (max-width: 385px) {
+      #metar-linea-tiempo {
+          gap: 6px;
+      }
+      #metar-linea-tiempo button {
+          min-width: 38px;
+          padding: 0 6px;
+      }
+      #metar-radar-bucle[data-estado="parado"]:not([data-elegir]) {
+          gap: 4px;
+          font-size: 10.5px;
+      }
+      #metar-radar-bucle[data-estado="parado"]:not([data-elegir]) > div {
+          width: 55px;
+      }
+  }
+  @media (max-width: 355px) {
+      #metar-radar-bucle[data-estado="parado"]:not([data-elegir]) > div {
+          display: none;
+      }
+      .deck-tooltip > div:not(.tarjeta-rayo) {
+          zoom: 1.08;
+      }
+  }
+  /* Tumbado: todo en una fila arriba y otra abajo. */
+  @media (min-width: 501px) and (max-height: 500px) and (pointer: coarse) {
+      #metar-hud-colapsado {
+          flex-direction: row;
+      }
+      #metar-hud-colapsado[hidden] {
+          display: none;
+      }
+      #metar-hud-select-pais {
+          width: 150px;
+      }
+      .metar-hud-variables {
+          flex: 1;
+          min-width: 0;
+      }
+      .mapboxgl-ctrl-group {
+          margin-top: 50px;
+      }
+      .metar-atraso,
+      #metar-aviso-zona,
+      .st-key-espera_visor {
+          top: 64px;
+      }
+      #metar-linea-tiempo {
+          flex-wrap: nowrap;
+          gap: 8px;
+          padding: 5px 11px;
+      }
+      #metar-radar-bucle-host,
+      #metar-radar-bucle-host:has([data-estado]:not([data-estado="parado"])),
+      #metar-radar-bucle-host:has([data-elegir]) {
+          order: 7;
+          flex-basis: auto;
+      }
+      #metar-radar-bucle:not([data-estado="parado"]) > div,
+      #metar-radar-bucle[data-elegir] > div {
+          flex: none;
+          width: 126px;
+      }
+      .deck-tooltip > div:not(.tarjeta-rayo) {
+          zoom: 1;
+      }
+  }

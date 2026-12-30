@@ -1,0 +1,376 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+html,body{margin:0;padding:0;width:1px;height:1px;overflow:hidden;background:transparent;}
+</style></head><body><script>
+(function () {
+  const doc = window.parent.document;
+  const STORAGE_KEY = "metar_global_ocultar_bienvenida_v2";
+
+  try {
+    if (window.parent.localStorage && window.parent.localStorage.getItem(STORAGE_KEY) === "1") {
+      return;
+    }
+  } catch (e) {}
+
+  if (doc.getElementById("metar-welcome-overlay")) return;
+
+  const styleId = "metar-welcome-overlay-styles";
+  if (!doc.getElementById(styleId)) {
+    const st = doc.createElement("style");
+    st.id = styleId;
+    st.textContent = `
+      #metar-welcome-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483500;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        background: rgba(8, 12, 18, 0.34);
+        backdrop-filter: blur(2px);
+        -webkit-backdrop-filter: blur(2px);
+        animation: metarWbFadeIn 180ms ease-out;
+        font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      @keyframes metarWbFadeIn {
+        from { opacity: 0; transform: scale(0.985); }
+        to   { opacity: 1; transform: scale(1); }
+      }
+      #metar-welcome-card {
+        position: relative;
+        width: min(860px, 95vw);
+        max-height: 88vh;
+        overflow-y: auto;
+        background: linear-gradient(180deg, rgba(23, 28, 36, 0.96) 0%, rgba(16, 24, 32, 0.97) 100%);
+        border: 1px solid rgba(56, 189, 248, 0.36);
+        border-radius: 16px;
+        box-shadow: 0 26px 70px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(15, 23, 42, 0.8);
+        color: #E2E8F0;
+        padding: 20px 22px 18px 22px;
+        box-sizing: border-box;
+      }
+      .wb-top-bar {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      .wb-hero {
+        flex: 1;
+        background: linear-gradient(115deg, rgba(56, 189, 248, 0.14), rgba(30, 41, 59, 0.72));
+        border: 1px solid rgba(56, 189, 248, 0.30);
+        border-left: 3px solid #38BDF8;
+        border-radius: 12px;
+        padding: 14px 16px;
+      }
+      .wb-eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #38BDF8;
+        margin-bottom: 4px;
+      }
+      .wb-live-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #34D399;
+        box-shadow: 0 0 8px rgba(52, 211, 153, 0.8);
+        display: inline-block;
+      }
+      .wb-title {
+        font-size: 20px;
+        font-weight: 750;
+        color: #F8FAFC;
+        margin: 0 0 5px 0;
+        line-height: 1.25;
+      }
+      .wb-sub {
+        font-size: 13px;
+        line-height: 1.5;
+        color: #CBD5E1;
+        margin: 0;
+      }
+      #metar-wb-close-x {
+        background: #252C38;
+        color: #CBD5E1;
+        border: 1px solid #475569;
+        border-radius: 9px;
+        width: 34px;
+        height: 34px;
+        font-size: 18px;
+        line-height: 1;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        transition: all 0.14s ease;
+      }
+      #metar-wb-close-x:hover {
+        background: #334155;
+        border-color: #38BDF8;
+        color: #FFFFFF;
+      }
+      .wb-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      @media (max-width: 680px) {
+        .wb-grid { grid-template-columns: 1fr; }
+      }
+      .wb-card {
+        background: rgba(30, 36, 46, 0.90);
+        border: 1px solid #334155;
+        border-radius: 11px;
+        padding: 12px 14px;
+      }
+      .wb-card-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        font-weight: 750;
+        color: #F1F5F9;
+        margin-bottom: 6px;
+      }
+      .wb-mark {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #38BDF8;
+        box-shadow: 0 0 8px rgba(56, 189, 248, 0.55);
+        flex: 0 0 7px;
+      }
+      .wb-card-text {
+        font-size: 12px;
+        line-height: 1.48;
+        color: #B6C2D1;
+        margin: 0;
+      }
+      .wb-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      .wb-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 11px;
+        color: #E2E8F0;
+        background: #252C38;
+        border: 1px solid #3B4758;
+        border-radius: 7px;
+        padding: 3px 8px;
+      }
+      .wb-key {
+        font-size: 10px;
+        font-weight: 800;
+        color: #7DD3FC;
+        background: rgba(56, 189, 248, 0.15);
+        border: 1px solid rgba(56, 189, 248, 0.28);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+      .wb-keys-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px 10px;
+        font-size: 11.5px;
+        color: #CBD5E1;
+        margin-top: 7px;
+      }
+      .wb-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding-top: 12px;
+        border-top: 1px solid #2B3442;
+      }
+      .wb-check-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+        color: #CBD5E1;
+        cursor: pointer;
+        user-select: none;
+      }
+      .wb-check-label input {
+        width: 15px;
+        height: 15px;
+        accent-color: #38BDF8;
+        cursor: pointer;
+      }
+      .wb-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-left: auto;
+      }
+      .wb-status-note {
+        font-size: 11.5px;
+        color: #94A3B8;
+      }
+      .wb-movil { display: none; }
+      @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+        .wb-ordenador { display: none !important; }
+        .wb-movil { display: inline; }
+        p.wb-movil { display: block; }
+        #metar-welcome-card { max-height: calc(100dvh - 24px); padding: 14px; }
+        .wb-hero { padding: 11px 13px; }
+        .wb-title { font-size: 18px; }
+        #metar-wb-close-x { width: 40px; height: 40px; }
+        .wb-grid { gap: 8px; }
+        .wb-card { padding: 10px 12px; }
+        .wb-card-title { font-size: 14px; margin-bottom: 3px; }
+        .wb-card-text { font-size: 13.5px; }
+        .wb-check-label { font-size: 13.5px; min-height: 40px; }
+        #metar-wb-enter-btn { min-height: 42px; }
+      }
+      #metar-wb-enter-btn {
+        background: linear-gradient(135deg, #0E7490 0%, #0284C7 100%);
+        border: 1px solid rgba(125, 211, 252, 0.65);
+        color: #F8FAFC;
+        border-radius: 9px;
+        padding: 9px 18px;
+        font-size: 13.5px;
+        font-weight: 700;
+        cursor: pointer;
+        box-shadow: 0 4px 16px rgba(2, 132, 199, 0.32);
+        transition: transform 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease;
+      }
+      #metar-wb-enter-btn:hover {
+        filter: brightness(1.1);
+        box-shadow: 0 6px 20px rgba(56, 189, 248, 0.42);
+        transform: translateY(-1px);
+      }
+      #metar-wb-enter-btn:active {
+        transform: translateY(0);
+      }
+    `;
+    doc.head.appendChild(st);
+  }
+
+  const overlay = doc.createElement("div");
+  overlay.id = "metar-welcome-overlay";
+  overlay.innerHTML = `
+    <div id="metar-welcome-card" role="dialog" aria-modal="true" aria-labelledby="metar-wb-title">
+      <div class="wb-top-bar">
+        <div class="wb-hero">
+          <div class="wb-eyebrow"><span class="wb-live-dot"></span> METAR Global</div>
+          <h2 class="wb-title" id="metar-wb-title">El tiempo en los aeropuertos del mundo</h2>
+          <p class="wb-sub">
+            METAR de las últimas <b>36 h</b>, radar y rayos.
+          </p>
+        </div>
+        <button type="button" id="metar-wb-close-x" title="Cerrar guía" aria-label="Cerrar guía">&times;</button>
+      </div>
+
+      <div class="wb-grid">
+        <div class="wb-card">
+          <div class="wb-card-title"><span class="wb-mark"></span>Busca un lugar</div>
+          <p class="wb-card-text">
+            Escribe un país, ciudad, aeropuerto o código <b>OACI</b>.
+            <span class="wb-ordenador">Pliega el panel para ver más mapa.</span>
+            <span class="wb-movil">En ☰ están el buscador completo y las capas.</span>
+          </p>
+        </div>
+
+        <div class="wb-card">
+          <div class="wb-card-title"><span class="wb-mark"></span>Elige qué ver</div>
+          <p class="wb-card-text wb-ordenador">En el panel o con el teclado:</p>
+          <p class="wb-card-text wb-movil">Desliza la tira de arriba: temperatura, viento, presión…</p>
+          <div class="wb-chips wb-ordenador">
+            <span class="wb-chip"><span class="wb-key">S</span> Tiempo</span>
+            <span class="wb-chip"><span class="wb-key">T</span> Temperatura</span>
+            <span class="wb-chip"><span class="wb-key">D</span> Temp. 24 h</span>
+            <span class="wb-chip"><span class="wb-key">P</span> Presión</span>
+            <span class="wb-chip"><span class="wb-key">V</span> Visibilidad</span>
+            <span class="wb-chip"><span class="wb-key">H</span> Humedad</span>
+            <span class="wb-chip"><span class="wb-key">W</span> Viento</span>
+          </div>
+        </div>
+
+        <div class="wb-card">
+          <div class="wb-card-title"><span class="wb-mark"></span>Consulta una estación</div>
+          <p class="wb-card-text">
+            <span class="wb-ordenador">Activa <b>Tarjetas al pasar el cursor</b> y pásalo por una estación.</span>
+            <span class="wb-movil">Tócala para ver sus datos.</span>
+            Los <b>rayos</b> muestran su hora.
+          </p>
+        </div>
+
+        <div class="wb-card">
+          <div class="wb-card-title"><span class="wb-mark"></span>Muévete en el tiempo</div>
+          <p class="wb-card-text">Con la barra inferior<span class="wb-ordenador"> o el teclado</span>. ▶ anima el radar o el satélite.</p>
+          <div class="wb-keys-grid wb-ordenador">
+            <span><span class="wb-key">←</span> / <span class="wb-key">4</span> −30 min</span>
+            <span><span class="wb-key">→</span> / <span class="wb-key">6</span> +30 min</span>
+            <span><span class="wb-key">↑</span> / <span class="wb-key">↓</span> Variable</span>
+            <span><span class="wb-key">5</span> Más reciente</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="wb-footer">
+        <label class="wb-check-label">
+          <input type="checkbox" id="metar-wb-no-mostrar" />
+          <span>No mostrar más</span>
+        </label>
+        <div class="wb-actions">
+          <span class="wb-status-note"></span>
+          <button type="button" id="metar-wb-enter-btn">Ver el mapa</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  doc.body.appendChild(overlay);
+
+  const chkNoMostrar = doc.getElementById("metar-wb-no-mostrar");
+  const btnEntrar = doc.getElementById("metar-wb-enter-btn");
+  const btnCerrarX = doc.getElementById("metar-wb-close-x");
+
+  function cerrarPopupSinRerun() {
+    if (chkNoMostrar && chkNoMostrar.checked) {
+      try {
+        if (window.parent.localStorage) {
+          window.parent.localStorage.setItem(STORAGE_KEY, "1");
+        }
+      } catch (e) {}
+    }
+    window.parent.removeEventListener("keydown", manejarEscape, true);
+    if (overlay && overlay.parentNode) {
+      overlay.parentNode.removeChild(overlay);
+    }
+  }
+
+  function manejarEscape(ev) {
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      cerrarPopupSinRerun();
+    }
+  }
+
+  if (btnEntrar) btnEntrar.addEventListener("click", cerrarPopupSinRerun);
+  if (btnCerrarX) btnCerrarX.addEventListener("click", cerrarPopupSinRerun);
+  overlay.addEventListener("click", function (ev) {
+    if (ev.target === overlay) cerrarPopupSinRerun();
+  });
+  window.parent.addEventListener("keydown", manejarEscape, true);
+})();
+</script></body></html>

@@ -1,0 +1,6 @@
+# streamlit va fijado: el bucle de radar y el HUD dependen de cómo monta la página.
+# Antes de subir de versión, pruébalos en el navegador.
+streamlit==1.69.0
+pydeck==0.9.4
+pandas>=2.2
+requests>=2.31

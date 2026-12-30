@@ -1,0 +1,985 @@
+<!doctype html>
+<html><head><meta charset="utf-8"></head><body>
+<script>
+(function () {
+  const parentWindow = window.parent;
+/*__BUCLE_RADAR_JS__*/
+/*__SATELITE_JS__*/
+/*__SATELITE_HILO_JS__*/
+/*__ALIGERADO_JS__*/
+/*__CONTORNO_JS__*/
+  // Cada ejecución del componente Streamlit tiene una instancia nueva.
+  // El HUD vive en el documento padre, así que debe reconstruirse cuando
+  // cambia la instancia para no conservar handlers ligados a un iframe antiguo.
+  const idInstanciaHud = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const bucleRadar = crearBucleRadar(parentWindow, idInstanciaHud);
+  const satelite = crearSatelite(parentWindow, bucleRadar);
+  const aligerado = crearAligerado(bucleRadar);
+  // Pantalla de teléfono, de pie o tumbado: la misma condición que en estilos.css.
+  const esMovil = () => parentWindow.matchMedia(
+    "(max-width: 760px), (max-height: 500px) and (pointer: coarse)").matches;
+  let ultimoEvento = 0;
+  let secuenciaEvento = 0;
+  let ultimaSecuenciaAck = 0;
+  let ultimoEnvio = 0;
+  // Se instala en la página, no en este iframe: Streamlit puede sustituirlo justo al elegir
+  // un país, y la animación se quedaría congelada. La llama el iframe de animaciones.py.
+  const guionContorno = parentWindow.document.createElement("script");
+  guionContorno.textContent =
+    `window.metarContorno = (${crearContorno})(window, (${crearBucleRadar})(window, "contorno").buscarDeck);`;
+  parentWindow.document.head.appendChild(guionContorno);
+  guionContorno.remove();
+
+  // Python necesita el tamaño del mapa para que el país elegido quepa entero.
+  let pantallaEnviada = "";
+  function medirPantalla() {
+    const mapa = parentWindow.document.querySelector('[data-testid="stDeckGlJsonChart"]');
+    const caja = mapa && mapa.getBoundingClientRect();
+    return caja && caja.width ? [Math.round(caja.width), Math.round(caja.height)] : null;
+  }
+
+  // Hasta dónde llega el panel lateral, que flota sobre el mapa; 0 si está plegado.
+  // En el móvil no cuenta: se cierra al elegir un sitio.
+  function bordePanel() {
+    if (esMovil()) return 0;
+    const panel = parentWindow.document.querySelector('[data-testid="stSidebar"]');
+    if (!panel || panelPlegado(panel)) return 0;
+    return Math.round(panel.getBoundingClientRect().right);
+  }
+
+  function enviar(valor) {
+    valor.pantalla = medirPantalla();
+    valor.panel_tapa = bordePanel();
+    pantallaEnviada = String([valor.pantalla, valor.panel_tapa]);
+    ultimoEnvio = Date.now();
+    if (valor.indice_tiempo !== undefined) valor.base_tiempo_ms = baseTiempoMsActual;
+    parentWindow.postMessage({
+      isStreamlitMessage: true,
+      type: "streamlit:setComponentValue",
+      value: valor
+    }, "*");
+  }
+  function listo() {
+    parentWindow.postMessage({
+      isStreamlitMessage: true,
+      type: "streamlit:componentReady",
+      apiVersion: 1
+    }, "*");
+  }
+  function iluminarBotonTiempo(tecla) {
+    const btn = parentWindow.document.querySelector(`#metar-linea-tiempo [data-tiempo="${tecla}"]`);
+    if (!btn) return;
+    clearTimeout(btn._flashTimeout);
+    btn.setAttribute("data-pulsado", "");
+    btn._flashTimeout = setTimeout(() => btn.removeAttribute("data-pulsado"), 180);
+  }
+
+  let timerTeclaTiempo = null;
+  function formatearHoraYDesfaseLocal(idx) {
+    if (!baseTiempoMsActual) return;
+    const tMs = baseTiempoMsActual + idx * 1800000;
+    const d = new Date(tMs);
+    const dd = String(d.getUTCDate()).padStart(2, "0");
+    const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const hh = String(d.getUTCHours()).padStart(2, "0");
+    const mi = String(d.getUTCMinutes()).padStart(2, "0");
+    horaTextoActual = `${dd}/${mm} · ${hh}:${mi} UTC`;
+    const maxIdx = Math.max(0, totalTiemposActual - 1);
+    const mins = Math.max(0, (maxIdx - idx) * 30);
+    if (mins === 0) {
+      desfaseTextoActual = "Más reciente";
+      esUltimoActual = true;
+    } else {
+      const h = Math.floor(mins / 60);
+      const m = mins % 60;
+      desfaseTextoActual = "hace " + [h ? `${h} h` : "", m ? `${m} min` : ""].filter(Boolean).join(" ");
+      esUltimoActual = false;
+    }
+  }
+
+  const ATAJOS_VARIABLES_DIRECTOS = {
+    "KeyS": "Símbolos",
+    "KeyT": "Temperatura",
+    "KeyD": "Temp 24h",
+    "KeyP": "Presión",
+    "KeyV": "Visibilidad",
+    "KeyH": "Humedad",
+    "KeyW": "Viento"
+  };
+
+  function normalizarTeclaNavegacion(evento) {
+    if (evento.ctrlKey || evento.metaKey || evento.altKey) return null;
+    if (evento.key === "5" || evento.code === "Digit5" || evento.code === "Numpad5") return "5";
+    if (evento.key === "8" || evento.code === "Digit8" || evento.code === "Numpad8") return "ArrowUp";
+    if (evento.key === "2" || evento.code === "Digit2" || evento.code === "Numpad2") return "ArrowDown";
+    if (evento.key === "4" || evento.code === "Digit4" || evento.code === "Numpad4") return "ArrowLeft";
+    if (evento.key === "6" || evento.code === "Digit6" || evento.code === "Numpad6") return "ArrowRight";
+    if (ATAJOS_VARIABLES_DIRECTOS[evento.code]) return ATAJOS_VARIABLES_DIRECTOS[evento.code];
+    const letra = String(evento.key || "").toUpperCase();
+    if (letra === "S") return "Símbolos";
+    if (letra === "T") return "Temperatura";
+    if (letra === "D") return "Temp 24h";
+    if (letra === "P") return "Presión";
+    if (letra === "V") return "Visibilidad";
+    if (letra === "H") return "Humedad";
+    if (letra === "W") return "Viento";
+    return evento.key;
+  }
+
+  function manejarTecla(evento) {
+    const teclaNormalizada = normalizarTeclaNavegacion(evento);
+    const esVariableDirecta = VARIABLES_PANEL.includes(teclaNormalizada);
+    if (!esVariableDirecta && !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "5"].includes(teclaNormalizada)) return;
+    const objetivo = evento.target;
+    const etiqueta = (objetivo && objetivo.tagName || "").toLowerCase();
+    const tipoInput = (objetivo && objetivo.type || "").toLowerCase();
+    // Solo se cede el teclado donde se escribe; un interruptor o un botón con
+    // el foco no debe desactivar los atajos.
+    const inputSinTexto = ["range", "checkbox", "radio", "button"].includes(tipoInput);
+    if ((etiqueta === "input" && !inputSinTexto) || etiqueta === "textarea" ||
+        (objetivo && objetivo.isContentEditable)) return;
+    if (parentWindow.document && parentWindow.document.activeElement && typeof parentWindow.document.activeElement.blur === "function") {
+      parentWindow.document.activeElement.blur();
+    }
+    if (objetivo && typeof objetivo.blur === "function") {
+      objetivo.blur();
+    }
+    const ahora = Date.now();
+    if (ahora - ultimoEvento < 45) return;
+    ultimoEvento = ahora;
+    secuenciaEvento += 1;
+    evento.preventDefault();
+    evento.stopPropagation();
+    evento.stopImmediatePropagation();
+    let variableDestino = variableActivaActual;
+    if (teclaNormalizada === "ArrowLeft" || teclaNormalizada === "ArrowRight") {
+      iluminarBotonTiempo(teclaNormalizada);
+      const deltaT = teclaNormalizada === "ArrowLeft" ? -1 : 1;
+      indiceTiempoActual = Math.max(0, Math.min(totalTiemposActual - 1, indiceTiempoActual + deltaT));
+      formatearHoraYDesfaseLocal(indiceTiempoActual);
+      actualizarContenidoHud();
+      if (timerTeclaTiempo) clearTimeout(timerTeclaTiempo);
+      const seqEnvio = secuenciaEvento;
+      const idxDestino = indiceTiempoActual;
+      timerTeclaTiempo = setTimeout(() => {
+        enviar({
+          tecla: "SliderTiempo",
+          indice_tiempo: idxDestino,
+          variable_destino: variableDestino,
+          instante: Date.now(),
+          secuencia: seqEnvio
+        });
+      }, 35);
+      return;
+    } else if (teclaNormalizada === "5") {
+      iluminarBotonTiempo("5");
+      indiceTiempoActual = Math.max(0, totalTiemposActual - 1);
+      formatearHoraYDesfaseLocal(indiceTiempoActual);
+      actualizarContenidoHud();
+    } else if (esVariableDirecta) {
+      variableDestino = teclaNormalizada;
+      variableActivaActual = variableDestino;
+      ultimaLeyendaPintada = null;
+      actualizarContenidoHud();
+    } else if (teclaNormalizada === "ArrowUp" || teclaNormalizada === "ArrowDown") {
+      const idxActual = Math.max(0, VARIABLES_PANEL.indexOf(variableActivaActual));
+      const delta = teclaNormalizada === "ArrowUp" ? -1 : 1;
+      const idxNuevo = (idxActual + delta + VARIABLES_PANEL.length) % VARIABLES_PANEL.length;
+      variableDestino = VARIABLES_PANEL[idxNuevo];
+      variableActivaActual = variableDestino;
+      ultimaLeyendaPintada = null;
+      actualizarContenidoHud();
+    }
+    enviar({
+      tecla: teclaNormalizada,
+      variable_destino: variableDestino,
+      instante: ahora,
+      secuencia: secuenciaEvento
+    });
+  }
+  const VARIABLES_PANEL = [
+    "Símbolos", "Temperatura", "Temp 24h",
+    "Presión", "Visibilidad", "Humedad", "Viento"
+  ];
+  const ICONOS_VARIABLES_SVG = {
+    "Símbolos": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
+    "Temperatura": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/><path d="M15 6h4"/><path d="M15 10h3"/><path d="M15 14h4"/></svg>',
+    "Temp 24h": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/><path d="m15 9 3-3 3 3"/><path d="M18 6v11"/></svg>',
+    "Presión": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v7"/><path d="m9 6 3 3 3-3"/><path d="M4 12h16"/><path d="M12 22v-7"/><path d="m9 18 3-3 3 3"/></svg>',
+    "Visibilidad": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
+    "Humedad": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>',
+    "Viento": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>'
+  };
+  let variableActivaActual = "Símbolos";
+  let mostrarEtiquetasActual = false;
+  let horaTextoActual = "";
+  let desfaseTextoActual = "Más reciente";
+  let esUltimoActual = true;
+  let indiceTiempoActual = 72;
+  let totalTiemposActual = 73;
+  let baseTiempoMsActual = 0;
+  let cobertura = { radar: [], rayos: [], texto: "" };
+  let arrastrandoSliderHud = false;
+  let ultimaLeyendaPintada = null;
+  let actualizandoDomHud = false;
+
+  function actualizarDeslizador(doc) {
+    const slider = doc.getElementById("metar-hud-slider");
+    if (!slider) return;
+    const maxIdx = Math.max(1, totalTiemposActual - 1);
+    const idx = Math.max(0, Math.min(maxIdx, Number(indiceTiempoActual)));
+    slider.max = String(maxIdx);
+    if (!arrastrandoSliderHud) slider.value = String(idx);
+    slider.style.setProperty("--avance", `${(idx / maxIdx) * 100}%`);
+
+    const inicio = doc.getElementById("metar-hud-inicio");
+    if (baseTiempoMsActual && inicio) {
+      const [fecha, hora] = new Date(baseTiempoMsActual).toISOString().split("T");
+      const texto = `${fecha.slice(8)}/${fecha.slice(5, 7)} ${hora.slice(0, 5)}`;
+      if (inicio.textContent !== texto) inicio.textContent = texto;
+    }
+    pintarCobertura(doc, "metar-hud-horas-radar", cobertura.radar);
+    pintarCobertura(doc, "metar-hud-horas-rayos", cobertura.rayos);
+    pintarHorasSatelite(doc);
+  }
+
+  // Dependen del centro del mapa: también se llama al moverlo.
+  function pintarHorasSatelite(doc) {
+    const lineas = doc.getElementById("metar-hud-cobertura");
+    if (!lineas) return;
+    const deSatelite = satelite.horasConImagen();
+    pintarCobertura(doc, "metar-hud-horas-satelite", deSatelite ? deSatelite.tramos : []);
+    const texto = deSatelite ? `${cobertura.texto}\n${deSatelite.texto}` : cobertura.texto;
+    if (lineas.title !== texto) lineas.title = texto;
+    lineas.toggleAttribute("data-satelite", Boolean(deSatelite));
+  }
+
+  // Un trazo por cada rato con datos, [desde, hasta, zonas] en segundos UTC. Los huecos quedan vacíos.
+  function pintarCobertura(doc, id, tramos) {
+    const linea = doc.getElementById(id);
+    if (!linea) return;
+    const duracion = Math.max(1, totalTiemposActual - 1) * 1800;
+    const enEje = (seg) => Math.max(0, Math.min(1, (seg - baseTiempoMsActual / 1000) / duracion)) * 100;
+    const firma = JSON.stringify([tramos, baseTiempoMsActual, totalTiemposActual]);
+    if (linea.dataset.firma === firma) return;
+    linea.dataset.firma = firma;
+    linea.replaceChildren(...tramos.filter(([desde, hasta]) =>
+      hasta >= baseTiempoMsActual / 1000 && desde <= baseTiempoMsActual / 1000 + duracion
+    ).map(([desde, hasta, zonas]) => {
+      const trazo = doc.createElement("i");
+      trazo.style.left = `${enEje(desde)}%`;
+      trazo.style.width = `${enEje(hasta) - enEje(desde)}%`;
+      if (zonas === 1) trazo.setAttribute("data-parcial", "");
+      return trazo;
+    }));
+  }
+
+  const LEYENDAS_HUD = __LEYENDAS_JSON__;          // variable -> HTML (leyendas.py)
+  const NOMBRES_VARIABLES = __NOMBRES_JSON__;      // variable -> [clave del botón, nombre en pantalla] (estado.py, paneles.py)
+
+  function marcar(el, atributo, valor) {
+    // Solo si cambia: el panel tiene un observador.
+    if (el.getAttribute(atributo) !== valor) el.setAttribute(atributo, valor);
+  }
+
+  function pintarBotonActivo(nombreActivo) {
+    if (!nombreActivo) return;
+    try {
+      const doc = parentWindow.document;
+      VARIABLES_PANEL.forEach((texto) => {
+        const btn = doc.querySelector(`.st-key-${NOMBRES_VARIABLES[texto][0]} button`);
+        if (!btn) return;
+        const etiqueta = btn.querySelector("p") || btn;
+        if (!etiqueta.querySelector(".metar-var-svg")) {
+          const icono = doc.createElement("span");
+          icono.className = "metar-var-svg";
+          icono.innerHTML = ICONOS_VARIABLES_SVG[texto];
+          etiqueta.insertBefore(icono, etiqueta.firstChild);
+        }
+        marcar(btn, "data-activa", String(texto === nombreActivo));
+      });
+      doc.querySelectorAll("[data-metar-hud-var]").forEach((el) => {
+        const activa = el.getAttribute("data-metar-hud-var") === nombreActivo;
+        const cambia = activa && el.getAttribute("data-activa") !== "true";
+        marcar(el, "data-activa", String(activa));
+        // En el móvil la lista es una tira que se desliza: la elegida, a la vista.
+        if (cambia && esMovil()) {
+          const tira = el.parentElement;
+          tira.scrollTo({ left: el.offsetLeft - (tira.clientWidth - el.offsetWidth) / 2, behavior: "smooth" });
+        }
+      });
+      actualizarDeslizador(doc);
+      bucleRadar.actualizarControles();
+    } catch (e) { console.debug("[visor METAR]", e); }
+  }
+
+  function actualizarContenidoHud() {
+    if (actualizandoDomHud) return;
+    actualizandoDomHud = true;
+    try {
+      const doc = parentWindow.document;
+      const elHora = doc.getElementById("metar-hud-hora");
+      const elDesfase = doc.getElementById("metar-hud-desfase");
+      const elLeyenda = doc.getElementById("metar-hud-leyenda");
+      bucleRadar.alCambiarHora(Number(indiceTiempoActual));
+      const checkEtiquetasHud = doc.getElementById("metar-hud-check-etiquetas");
+      if (checkEtiquetasHud && checkEtiquetasHud.checked !== mostrarEtiquetasActual) {
+        checkEtiquetasHud.checked = mostrarEtiquetasActual;
+      }
+      if (elHora && horaTextoActual && elHora.textContent !== horaTextoActual) {
+        elHora.textContent = horaTextoActual;
+      }
+      if (elDesfase) {
+        if (elDesfase.textContent !== desfaseTextoActual) elDesfase.textContent = desfaseTextoActual;
+        marcar(elDesfase, "data-ultimo", String(esUltimoActual));
+      }
+      if (elLeyenda && variableActivaActual && ultimaLeyendaPintada !== variableActivaActual) {
+        ultimaLeyendaPintada = variableActivaActual;
+        elLeyenda.innerHTML = LEYENDAS_HUD[variableActivaActual];
+      }
+      pintarBotonActivo(variableActivaActual);
+    } catch (e) { console.debug("[visor METAR]", e); } finally {
+      actualizandoDomHud = false;
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.data && event.data.type === "streamlit:render") {
+      const args = event.data.args || {};
+      const seqAck = Number(args.secuencia_procesada || 0);
+      if (seqAck > ultimaSecuenciaAck) {
+        ultimaSecuenciaAck = seqAck;
+      }
+      if (
+        seqAck >= secuenciaEvento &&
+        args.variable_activa &&
+        VARIABLES_PANEL.includes(args.variable_activa)
+      ) {
+        variableActivaActual = args.variable_activa;
+      }
+      if (seqAck >= secuenciaEvento && args.mostrar_etiquetas !== undefined) {
+        mostrarEtiquetasActual = Boolean(args.mostrar_etiquetas);
+      }
+      // Si hay una pulsación más reciente en camino, se conserva la hora que ya se ve.
+      if (seqAck >= secuenciaEvento && !arrastrandoSliderHud) {
+        if (args.hora_texto !== undefined) horaTextoActual = args.hora_texto;
+        if (args.desfase_texto !== undefined) desfaseTextoActual = args.desfase_texto;
+        if (args.es_ultimo !== undefined) esUltimoActual = Boolean(args.es_ultimo);
+      }
+      if (args.total_tiempos !== undefined) totalTiemposActual = Math.max(2, Number(args.total_tiempos));
+      if (args.base_tiempo_ms !== undefined) baseTiempoMsActual = Number(args.base_tiempo_ms);
+      if (args.secuencia_recibida !== undefined) secuenciaRecibida = Number(args.secuencia_recibida);
+      if (args.zona_cargada !== undefined) zonaCargada = args.zona_cargada;
+      if (args.cobertura) cobertura = args.cobertura;
+      if (args.satelite !== undefined) satelite.configurar(args.satelite);
+      if (args.bucle_radar !== undefined) {
+        bucleRadar.configurar(args.bucle_radar);
+      }
+      if (!arrastrandoSliderHud && seqAck >= secuenciaEvento && args.indice_tiempo !== undefined) {
+        indiceTiempoActual = Number(args.indice_tiempo);
+      }
+      actualizarContenidoHud();
+      parentWindow.requestAnimationFrame(actualizarContenidoHud);
+      setTimeout(() => pintarBotonActivo(variableActivaActual), 50);
+    }
+  });
+
+  // El buscador del panel es de Python y no pasa por aquí: al empezar a usarlo se manda el tamaño.
+  parentWindow.document.addEventListener("focusin", (ev) => {
+    if (!window.frameElement || !window.frameElement.isConnected) return;
+    if (!ev.target.closest || !ev.target.closest('[data-testid="stSidebar"] [data-testid="stTextInput"]')) return;
+    if (String([medirPantalla(), bordePanel()]) === pantallaEnviada) return;
+    secuenciaEvento += 1;
+    enviar({ tecla: "MedirPantalla", instante: Date.now(), secuencia: secuenciaEvento });
+  });
+
+  // ---- Carga por zona ----
+  // Python lee solo las estaciones de una zona. Cuando el mapa se queda quieto fuera de
+  // ella (al arrastrar o alejar), se le pide la zona visible.
+  const RADIO_DEDO = 14;      // px
+  let zonaCargada = null;     // [lat_min, lat_max, lon_min, lon_max, es_global]
+  let deckZona = null;
+  let vistaAnterior = "";
+  let vistaDesde = 0;
+  let vistaPedida = "";
+  let pedidaEn = 0;
+  let secuenciaPedida = 0;
+  let secuenciaRecibida = 0;  // último evento que Python ha leído, aunque aún no lo haya aplicado
+
+  function mostrarAvisoZona(visible) {
+    const doc = parentWindow.document;
+    let aviso = doc.getElementById("metar-aviso-zona");
+    if (!visible) {
+      if (aviso) aviso.remove();
+      return;
+    }
+    if (aviso) return;
+    aviso = doc.createElement("div");
+    aviso.id = "metar-aviso-zona";
+    aviso.setAttribute("role", "status");
+    aviso.textContent = "Cargando estaciones…";
+    doc.body.appendChild(aviso);
+  }
+
+  function vistaDentroDeZona([oeste, sur, este, norte]) {
+    const [latMin, latMax, lonMin, lonMax, global] = zonaCargada;
+    if (global) return true;
+    if (Math.max(sur, -85) < latMin || Math.min(norte, 85) > latMax) return false;
+    return [-360, 0, 360].some((g) => oeste + g >= lonMin && este + g <= lonMax);
+  }
+
+  function vigilarZona() {
+    if (!zonaCargada) return;
+    const ahora = Date.now();
+    if (!deckZona || !deckZona.layerManager || !deckZona.canvas || !deckZona.canvas.isConnected) {
+      deckZona = bucleRadar.buscarDeck();
+    }
+    const vista = deckZona && deckZona.getViewports()[0];
+    if (!vista) return;
+    const limites = vista.getBounds();
+    const firma = limites.map((v) => v.toFixed(3)).join();
+    if (firma !== vistaAnterior) {
+      vistaAnterior = firma;
+      vistaDesde = ahora;
+      return;
+    }
+    if (ahora - vistaDesde < 400) return;
+    // El dedo es menos preciso que el ratón: también vale tocar cerca del símbolo.
+    if (esMovil() && deckZona.deckPicker && deckZona.props.pickingRadius !== RADIO_DEDO) {
+      deckZona.setProps({ pickingRadius: RADIO_DEDO });
+    }
+    if (vistaDentroDeZona(limites)) return mostrarAvisoZona(false);
+    mostrarAvisoZona(true);
+    // Un envío nuevo sustituye al anterior: no pisar una tecla que Python aún no ha leído.
+    if (secuenciaRecibida < secuenciaEvento && ahora - ultimoEnvio < 5000) return;
+    // Si otra tecla sustituyó a la petición, Python ya ha respondido sin cambiar de zona:
+    // se repite pronto. Si aún no ha respondido, puede seguir cargando.
+    const respondida = secuenciaRecibida >= secuenciaPedida;
+    if (firma === vistaPedida && ahora - pedidaEn < (respondida ? 1500 : 20000)) return;
+    vistaPedida = firma;
+    pedidaEn = ahora;
+    secuenciaEvento += 1;
+    secuenciaPedida = secuenciaEvento;
+    enviar({
+      tecla: "MoverMapa",
+      limites,
+      centro: [vista.latitude, vista.longitude, vista.zoom],
+      instante: ahora,
+      secuencia: secuenciaEvento
+    });
+  }
+
+  // Python comprueba las horas del satélite aparte: se le pregunta hasta que las sepa todas.
+  let horasPedidasEn = 0;
+  function vigilarHorasSatelite() {
+    pintarHorasSatelite(parentWindow.document);
+    if (!satelite.faltanHoras()) { horasPedidasEn = 0; return; }
+    const ahora = Date.now();
+    if (!horasPedidasEn) horasPedidasEn = ahora;
+    if (ahora - Math.max(horasPedidasEn, ultimoEnvio) < (satelite.conPrisa() ? 2500 : 10000)) return;
+    if (arrastrandoSliderHud || satelite.movido() || secuenciaRecibida < secuenciaEvento) return;
+    horasPedidasEn = ahora;
+    secuenciaEvento += 1;
+    enviar({ tecla: "HorasSatelite", instante: ahora, secuencia: secuenciaEvento });
+  }
+  mostrarAvisoZona(false);
+  setInterval(() => {
+    try { vigilarZona(); } catch (e) { console.debug("[visor METAR]", e); }
+    try { aligerado.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
+    try { bucleRadar.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
+    try { satelite.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
+    try { vigilarHorasSatelite(); } catch (e) { console.debug("[visor METAR]", e); }
+  }, 200);
+
+  function crear(doc, etiqueta, propiedades, ...hijos) {
+    const el = Object.assign(doc.createElement(etiqueta), propiedades);
+    el.append(...hijos);
+    return el;
+  }
+
+  function soltarFoco(doc) {
+    if (doc.activeElement && typeof doc.activeElement.blur === "function") doc.activeElement.blur();
+  }
+
+  // Los paneles viven en la página, no en este iframe. Si los creó una ejecución anterior,
+  // se rehacen: sus controles escribirían a un iframe que Streamlit ya sustituyó.
+  function reutilizable(doc, id) {
+    const el = doc.getElementById(id);
+    if (el && el.getAttribute("data-hud-owner") === idInstanciaHud) return el;
+    if (el) el.remove();
+    return null;
+  }
+
+  function colocar(doc, el, id) {
+    el.id = id;
+    el.setAttribute("data-hud-owner", idInstanciaHud);
+    doc.body.appendChild(el);
+    return el;
+  }
+
+  // ---- Barra inferior: hora del mapa y bucle de radar. Siempre visible. ----
+  function construirLineaTiempo(doc) {
+    const previa = reutilizable(doc, "metar-linea-tiempo");
+    if (previa) return previa;
+
+    function irAIndice(idx, tecla) {
+      indiceTiempoActual = Math.max(0, Math.min(totalTiemposActual - 1, idx));
+      formatearHoraYDesfaseLocal(indiceTiempoActual);
+      actualizarContenidoHud();
+      secuenciaEvento += 1;
+      enviar({
+        tecla,
+        ...(tecla === "SliderTiempo" ? { indice_tiempo: indiceTiempoActual } : {}),
+        variable_destino: variableActivaActual,
+        instante: Date.now(),
+        secuencia: secuenciaEvento
+      });
+    }
+
+    function crearBotonTiempo(texto, titulo, tecla, destino) {
+      const b = crear(doc, "button", { type: "button", title: titulo });
+      // En el móvil solo se ve la flecha.
+      b.append(...texto.split(/(30 min)/).filter(Boolean).map((parte) =>
+        parte === "30 min" ? crear(doc, "span", { textContent: parte }) : parte));
+      b.setAttribute("aria-label", titulo);
+      b.setAttribute("data-tiempo", tecla);
+      b.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        soltarFoco(doc);
+        iluminarBotonTiempo(tecla);
+        irAIndice(destino(), tecla === "5" ? "5" : "SliderTiempo");
+      });
+      return b;
+    }
+
+    const slider = crear(doc, "input", {
+      id: "metar-hud-slider", className: "metar-time-range", type: "range", min: "0", step: "1",
+      max: String(Math.max(1, totalTiemposActual - 1)), title: "Hora del mapa"
+    });
+    slider.setAttribute("aria-label", "Hora del mapa");
+    slider.value = String(indiceTiempoActual);
+    slider.addEventListener("pointerdown", () => { arrastrandoSliderHud = true; });
+    slider.addEventListener("input", (ev) => {
+      // Mientras se arrastra solo cambia lo que se ve; Python recibe la hora al soltar.
+      arrastrandoSliderHud = true;
+      indiceTiempoActual = Number(ev.target.value);
+      formatearHoraYDesfaseLocal(indiceTiempoActual);
+      actualizarContenidoHud();
+    });
+    slider.addEventListener("change", (ev) => {
+      arrastrandoSliderHud = false;
+      irAIndice(Number(ev.target.value), "SliderTiempo");
+    });
+    slider.addEventListener("pointerup", () => { arrastrandoSliderHud = false; });
+
+    function marcaHoras(horas) {
+      const marca = crear(doc, "span", { textContent: `−${horas} h` });
+      marca.setAttribute("data-horas", horas);
+      marca.style.setProperty("--horas", horas);
+      return marca;
+    }
+
+    const barra = crear(doc, "div", { className: "metar-vidrio" },
+      crear(doc, "div", { className: "metar-lt-botones" },
+        crearBotonTiempo("◀ 30 min", "−30 min (←)", "ArrowLeft", () => indiceTiempoActual - 1),
+        crearBotonTiempo("Último", "Más reciente (5)", "5", () => totalTiemposActual - 1),
+        crearBotonTiempo("30 min ▶", "+30 min (→)", "ArrowRight", () => indiceTiempoActual + 1)),
+      crear(doc, "div", { className: "metar-lt-hora" },
+        crear(doc, "b", { id: "metar-hud-hora", textContent: horaTextoActual || "--/-- · --:-- UTC" }),
+        crear(doc, "span", { id: "metar-hud-desfase", textContent: desfaseTextoActual })),
+      crear(doc, "div", { className: "metar-lt-eje" },
+        slider,
+        crear(doc, "div", { id: "metar-hud-cobertura", className: "metar-lt-cobertura" },
+          crear(doc, "div", { id: "metar-hud-horas-radar" }),
+          crear(doc, "div", { id: "metar-hud-horas-rayos" }),
+          crear(doc, "div", { id: "metar-hud-horas-satelite" })),
+        crear(doc, "div", { className: "metar-lt-marcas" },
+          crear(doc, "span", { id: "metar-hud-inicio", textContent: "−36 h", title: "Hace 36 horas" }),
+          marcaHoras(24),
+          marcaHoras(12),
+          crear(doc, "span", { textContent: "Ahora" }))),
+      crear(doc, "div", { id: "metar-radar-bucle-host", title: "Radar animado" }));
+    // En el móvil la barra crece con el bucle en marcha, y la leyenda va encima.
+    new parentWindow.ResizeObserver(() => {
+      doc.body.style.setProperty("--metar-barra", `${barra.offsetHeight}px`);
+    }).observe(barra);
+    return colocar(doc, barra, "metar-linea-tiempo");
+  }
+
+  // ---- Con el panel plegado: botón para abrirlo, país, etiquetas, variables y leyenda ----
+  function construirHudFlotante(doc) {
+    const previo = reutilizable(doc, "metar-hud-colapsado");
+    if (previo) return previo;
+
+    const btnPanel = crear(doc, "button", {
+      id: "metar-reabrir-sidebar-btn", className: "metar-vidrio", type: "button",
+      textContent: "☰", title: "Abrir el panel"
+    });
+    btnPanel.setAttribute("aria-label", btnPanel.title);
+    btnPanel.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      soltarFoco(doc);
+      const abrir = doc.querySelector(
+        '[data-testid="stExpandSidebarButton"] button, button[data-testid="stExpandSidebarButton"], ' +
+        '[data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapsedControl"] button, ' +
+        'header[data-testid="stHeader"] button'
+      );
+      if (abrir) abrir.click();
+      setTimeout(actualizarBotonReabrirSidebar, 80);
+      setTimeout(actualizarBotonReabrirSidebar, 250);
+    });
+
+    const selectPaisHud = doc.createElement("input");
+    selectPaisHud.id = "metar-hud-select-pais";
+    selectPaisHud.type = "text";
+    selectPaisHud.className = "metar-vidrio";
+    selectPaisHud.setAttribute("aria-label", "Ir a un país");
+    selectPaisHud.setAttribute("list", "metar-hud-lista-paises");
+    selectPaisHud.setAttribute("placeholder", "País…");
+    const listaPaisesHud = doc.createElement("datalist");
+    listaPaisesHud.id = "metar-hud-lista-paises";
+    const paisesHud = __PAISES_HUD_JSON__;
+    listaPaisesHud.innerHTML = paisesHud.map(p => `<option value="${p}"></option>`).join("");
+    const normalizarTextoPaisHud = (texto) => texto.toLocaleLowerCase()
+      .replace(/[áàä]/g, "a").replace(/[éèë]/g, "e")
+      .replace(/[íìï]/g, "i").replace(/[óòö]/g, "o")
+      .replace(/[úùü]/g, "u").replace(/ñ/g, "n")
+      .replace(/[^a-z0-9]/g, "");
+    const buscarPaisHud = (textoCrudo) => {
+      const exacto = paisesHud.find(p => p === textoCrudo);
+      if (exacto) return exacto;
+      const escrito = normalizarTextoPaisHud(textoCrudo);
+      if (!escrito) return null;
+      return (
+        paisesHud.find(p => normalizarTextoPaisHud(p) === escrito) ||
+        paisesHud.find(p => normalizarTextoPaisHud(p).startsWith(escrito)) ||
+        paisesHud.find(p => normalizarTextoPaisHud(p).includes(escrito)) ||
+        null
+      );
+    };
+    let ultimoPaisEnviadoHud = "";
+    const aplicarSeleccionPaisHud = (rawVal) => {
+      const valor = buscarPaisHud(rawVal);
+      if (!valor) return;
+      selectPaisHud.value = valor;
+      selectPaisHud.blur();
+      if (doc.activeElement && typeof doc.activeElement.blur === "function") {
+        doc.activeElement.blur();
+      }
+      if (valor === ultimoPaisEnviadoHud) return;
+      ultimoPaisEnviadoHud = valor;
+      setTimeout(() => { ultimoPaisEnviadoHud = ""; }, 400);
+      secuenciaEvento += 1;
+      enviar({
+        tecla: "CambiarPaisHud",
+        pais_seleccionado: valor,
+        instante: Date.now(),
+        secuencia: secuenciaEvento
+      });
+    };
+    selectPaisHud.addEventListener("focus", () => {
+      selectPaisHud.select();
+    });
+    selectPaisHud.addEventListener("input", (ev) => {
+      if (ev.inputType === "insertReplacementText" || !ev.inputType) {
+        aplicarSeleccionPaisHud(ev.target.value);
+      }
+    });
+    selectPaisHud.addEventListener("change", (ev) => {
+      aplicarSeleccionPaisHud(ev.target.value);
+    });
+    selectPaisHud.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        aplicarSeleccionPaisHud(selectPaisHud.value);
+      } else if (ev.key === "Escape") {
+        selectPaisHud.blur();
+      }
+    });
+
+    const checkEtiquetas = crear(doc, "input", { type: "checkbox", id: "metar-hud-check-etiquetas" });
+    checkEtiquetas.addEventListener("change", (ev) => {
+      mostrarEtiquetasActual = ev.target.checked;
+      secuenciaEvento += 1;
+      enviar({
+        tecla: "CambiarEtiquetasHud",
+        mostrar_etiquetas: ev.target.checked,
+        instante: Date.now(),
+        secuencia: secuenciaEvento
+      });
+    });
+
+    const variables = crear(doc, "div", { className: "metar-vidrio metar-hud-variables" });
+    VARIABLES_PANEL.forEach((nombreVar) => {
+      const btn = crear(doc, "button", { type: "button" });
+      btn.setAttribute("data-metar-hud-var", nombreVar);
+      btn.innerHTML = `<span class="metar-var-svg">${ICONOS_VARIABLES_SVG[nombreVar]}</span><span>${NOMBRES_VARIABLES[nombreVar][1]}</span>`;
+      btn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        soltarFoco(doc);
+        variableActivaActual = nombreVar;
+        ultimaLeyendaPintada = null;
+        actualizarContenidoHud();
+        secuenciaEvento += 1;
+        enviar({
+          tecla: nombreVar,
+          variable_destino: nombreVar,
+          instante: Date.now(),
+          secuencia: secuenciaEvento
+        });
+      });
+      variables.appendChild(btn);
+    });
+    variables.appendChild(crear(doc, "label", { className: "metar-hud-etiquetas" },
+      crear(doc, "span", { textContent: "Etiquetas" }), checkEtiquetas));
+
+    const hud = crear(doc, "div", { hidden: true },
+      crear(doc, "div", { className: "metar-hud-fila" }, btnPanel, listaPaisesHud, selectPaisHud),
+      variables);
+    reutilizable(doc, "metar-hud-leyenda");
+    colocar(doc, crear(doc, "div", { className: "metar-vidrio metar-leyenda", hidden: true }), "metar-hud-leyenda");
+    ultimaLeyendaPintada = null;
+    return colocar(doc, hud, "metar-hud-colapsado");
+  }
+
+  function panelPlegado(panel) {
+    const plegado = panel.getAttribute("data-collapsed");
+    if (plegado !== null) return plegado === "true";
+    const rect = panel.getBoundingClientRect();
+    return rect.width < 40 || rect.right <= 40;
+  }
+
+  function mostrarOcultarHud(mostrar) {
+    const doc = parentWindow.document;
+    construirLineaTiempo(doc);
+    const hud = construirHudFlotante(doc);
+    const leyenda = doc.getElementById("metar-hud-leyenda");
+    marcar(doc.body, "data-metar-panel", mostrar ? "plegado" : "abierto");
+    for (const el of [hud, leyenda]) if (el && el.hidden !== !mostrar) el.hidden = !mostrar;
+    if (mostrar) actualizarContenidoHud();
+  }
+
+  function actualizarBotonReabrirSidebar() {
+    try {
+      const panel = parentWindow.document.querySelector('[data-testid="stSidebar"]');
+      if (panel) mostrarOcultarHud(panelPlegado(panel));
+    } catch (e) { console.debug("[visor METAR]", e); }
+  }
+
+  try {
+    if (parentWindow.__metarManejarTecla) {
+      parentWindow.removeEventListener("keydown", parentWindow.__metarManejarTecla, true);
+    }
+    parentWindow.__metarManejarTecla = manejarTecla;
+    parentWindow.addEventListener("keydown", manejarTecla, true);
+    let rafPendiente = false;
+    const observer = new MutationObserver((mutations) => {
+      if (actualizandoDomHud || rafPendiente) return;
+      const soloHud = mutations.every((m) => {
+        const t = m.target;
+        return t && t.closest && (t.closest("#metar-hud-colapsado") || t.closest("#metar-hud-leyenda"));
+      });
+      if (soloHud) return;
+      rafPendiente = true;
+      parentWindow.requestAnimationFrame(() => {
+        rafPendiente = false;
+        if (variableActivaActual) pintarBotonActivo(variableActivaActual);
+        actualizarBotonReabrirSidebar();
+      });
+    });
+    const doc = parentWindow.document;
+
+    actualizarContenidoHud();
+    const sidebarNode = doc.querySelector('[data-testid="stSidebar"]');
+    if (sidebarNode) {
+      observer.observe(sidebarNode, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-collapsed", "class", "style"]
+      });
+      sidebarNode.addEventListener("transitionend", actualizarBotonReabrirSidebar);
+    }
+    doc.addEventListener("click", (ev) => {
+      const sidebarBtn = ev.target && ev.target.closest && ev.target.closest('[data-testid="stSidebar"] button');
+      if (sidebarBtn && typeof sidebarBtn.blur === "function") {
+        setTimeout(() => sidebarBtn.blur(), 30);
+      }
+      const btn = ev.target && ev.target.closest && ev.target.closest(
+        '[data-testid="stSidebarCollapseButton"] button, [data-testid="stSidebarHeader"] button, button[aria-label*="Collapse"], button[aria-label*="Close"]'
+      );
+      if (btn) {
+        setTimeout(actualizarBotonReabrirSidebar, 40);
+        setTimeout(actualizarBotonReabrirSidebar, 240);
+      }
+      // En el móvil el panel tapa el mapa: al elegir un resultado se cierra.
+      const resultado = ev.target && ev.target.closest && ev.target.closest(
+        '[class*="st-key-ir_area_busqueda_"] button, [class*="st-key-ir_estacion_busqueda_"] button'
+      );
+      if (resultado && esMovil()) {
+        setTimeout(() => {
+          const cerrar = doc.querySelector('[data-testid="stSidebarCollapseButton"] button');
+          if (cerrar) cerrar.click();
+        }, 60);
+      }
+    }, true);
+
+
+    // Deck.gl coloca la tarjeta respecto al mapa, no a la ventana: con el panel lateral
+    // abierto salía desplazada. Aquí se sitúa junto al cursor y siempre entera en pantalla.
+    (function colocarTarjetas() {
+      if (parentWindow.__metarQuitarTarjetas) parentWindow.__metarQuitarTarjetas();
+      const SEPARACION = 14, BORDE = 8;
+      let x = 0, y = 0, observada = null;
+      const observador = new parentWindow.MutationObserver(colocar);
+
+      function colocar() {
+        const tarjeta = observada;
+        if (!tarjeta || tarjeta.style.display === "none") return;
+        const ancho = tarjeta.offsetWidth, alto = tarjeta.offsetHeight;
+        let izquierda = x + SEPARACION;
+        if (izquierda + ancho > parentWindow.innerWidth - BORDE) izquierda = x - SEPARACION - ancho;
+        let arriba = Math.min(y + SEPARACION, parentWindow.innerHeight - BORDE - alto);
+        if (esMovil() && ancho > 200) {
+          // La de estación ocupa casi todo el ancho: va arriba o abajo, donde no tape lo tocado.
+          const barra = doc.getElementById("metar-linea-tiempo");
+          const suelo = barra ? barra.getBoundingClientRect().top : parentWindow.innerHeight;
+          const techo = medirTecho();
+          izquierda = (parentWindow.innerWidth - ancho) / 2;
+          if (parentWindow.innerWidth > parentWindow.innerHeight) {  // tumbado: a un lado
+            izquierda = x < parentWindow.innerWidth / 2 ? parentWindow.innerWidth - ancho - 60 : BORDE;
+            arriba = Math.max(techo + 4, suelo - 4 - alto);
+          } else {
+            arriba = y > (techo + suelo) / 2 ? techo + BORDE : suelo - BORDE - alto;
+          }
+        }
+        const estilo = {
+          left: `${Math.round(Math.max(BORDE, izquierda))}px`,
+          top: `${Math.round(Math.max(BORDE, arriba))}px`,
+          transform: "none",
+          "margin-left": "0px",
+          "margin-top": "0px"
+        };
+        // Solo si cambia: escribir siempre volvería a disparar el observador.
+        for (const [propiedad, valor] of Object.entries(estilo)) {
+          if (tarjeta.style.getPropertyValue(propiedad) !== valor) {
+            tarjeta.style.setProperty(propiedad, valor, "important");
+          }
+        }
+      }
+
+      function medirTecho() {
+        const variables = doc.querySelector(".metar-hud-variables");
+        return variables ? variables.getBoundingClientRect().bottom : 0;
+      }
+
+      function alMover(ev) {
+        x = ev.clientX;
+        y = ev.clientY;
+        const tarjeta = doc.querySelector(".deck-tooltip");
+        if (tarjeta !== observada) {
+          observador.disconnect();
+          observada = tarjeta;
+          if (tarjeta) observador.observe(tarjeta, { attributes: true, attributeFilter: ["style"], childList: true });
+        }
+        colocar();
+      }
+      doc.addEventListener("pointermove", alMover, { passive: true, capture: true });
+      doc.addEventListener("pointerdown", alMover, { passive: true, capture: true });
+      parentWindow.__metarQuitarTarjetas = () => {
+        observador.disconnect();
+        doc.removeEventListener("pointermove", alMover, { capture: true });
+        doc.removeEventListener("pointerdown", alMover, { capture: true });
+      };
+    })();
+
+    (function instalarHoverEstacion() {
+      try {
+        const doc = parentWindow.document;
+        let anillo = doc.getElementById("metar-station-hover-ring");
+        if (!anillo) {
+          anillo = doc.createElement("div");
+          anillo.id = "metar-station-hover-ring";
+          Object.assign(anillo.style, {
+            position: "fixed",
+            width: "24px",
+            height: "24px",
+            marginLeft: "-12px",
+            marginTop: "-12px",
+            borderRadius: "50%",
+            border: "2px solid #38BDF8",
+            background: "rgba(56, 189, 248, 0.16)",
+            boxShadow: "0 0 14px rgba(56, 189, 248, 0.65)",
+            pointerEvents: "none",
+            zIndex: "900",
+            opacity: "0",
+            transform: "scale(0.65)",
+            transition: "transform 130ms cubic-bezier(0.22, 1, 0.36, 1), opacity 130ms ease"
+          });
+          doc.body.appendChild(anillo);
+        }
+        let ultimoX = null, ultimoY = null;
+        function tarjetasEmergentesActivas() {
+          const control = doc.querySelector('.st-key-mostrar_tarjetas_mapa input[type="checkbox"]');
+          return Boolean(control && control.checked);
+        }
+        doc.addEventListener("pointermove", (ev) => {
+          if (ev.pointerType === "touch") return;
+          // El aro que acompaña al puntero solo se ilumina cuando las tarjetas
+          // están activadas; apagado transmite que no hay interacción de tarjeta.
+          if (!tarjetasEmergentesActivas()) {
+            anillo.style.opacity = "0";
+            anillo.style.transform = "scale(0.65)";
+            return;
+          }
+          const chart = ev.target && ev.target.closest ? ev.target.closest('[data-testid="stDeckGlJsonChart"]') : null;
+          if (!chart) {
+            anillo.style.opacity = "0";
+            anillo.style.transform = "scale(0.65)";
+            return;
+          }
+          const tooltipDeck = doc.querySelector(".deck-tooltip");
+          let tooltipVisible = false;
+          if (tooltipDeck) {
+            const stTip = parentWindow.getComputedStyle(tooltipDeck);
+            tooltipVisible = (
+              stTip.display !== "none" &&
+              stTip.visibility !== "hidden" &&
+              parseFloat(stTip.opacity || "1") > 0 &&
+              Boolean(tooltipDeck.textContent && tooltipDeck.textContent.trim())
+            );
+          }
+          // La tarjeta emergente de Deck.gl debe quedar visualmente limpia:
+          // si aparece el tooltip/tarjeta, ocultamos el aro en lugar de competir
+          // con su z-index (los contextos de apilamiento pueden ser distintos).
+          if (tooltipVisible) {
+            anillo.style.opacity = "0";
+            anillo.style.transform = "scale(0.65)";
+            return;
+          }
+          if (ultimoX !== ev.clientX || ultimoY !== ev.clientY) {
+            ultimoX = ev.clientX;
+            ultimoY = ev.clientY;
+            anillo.style.left = ev.clientX + "px";
+            anillo.style.top = ev.clientY + "px";
+          }
+          anillo.style.opacity = "1";
+          anillo.style.transform = "scale(1.55)";
+        }, { passive: true });
+      } catch (e) { console.debug("[visor METAR]", e); }
+    })();
+    pintarBotonActivo(variableActivaActual);
+    setTimeout(() => pintarBotonActivo(variableActivaActual), 100);
+    setTimeout(() => pintarBotonActivo(variableActivaActual), 350);
+    actualizarBotonReabrirSidebar();
+    listo();
+  } catch (error) {
+    listo();
+  }
+})();
+</script>
+</body></html>
