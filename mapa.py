@@ -4,10 +4,11 @@ import pandas as pd
 import pydeck as pdk
 import streamlit as st
 
+from .instantes import COLUMNAS_DF_MAPA
 from .aeropuertos import prioridades_aeropuertos
 from .aligerado import zoom_visible
 from .avisos import HTML_TARJETA_AVISO, crear_capas_avisos
-from .boyas import crear_capas_boyas
+from .boyas import HTML_TARJETA_BOYA, VALORES, crear_capas_boyas, crear_capas_valores
 from .ciclones import crear_capas_ciclones
 from .encuadre import vista_inicial
 from .fondo import LETRA, estilo_mapa
@@ -71,8 +72,41 @@ COLUMNAS_VARIABLE = {
 HTML_TARJETA_RAYO = leer_web("tarjeta_rayo.html")
 HTML_TARJETAS = (
     '<div style="display:block;display:{e};">' + HTML_TARJETA_ESTACION + "</div>" + HTML_TARJETA_RAYO
-    + HTML_TARJETA_AVISO
+    + HTML_TARJETA_AVISO + HTML_TARJETA_BOYA
 )
+
+
+def radio_minimo_punto(variable, etiquetas):
+    es_viento = variable == "Viento"
+    if variable == "Presión" and etiquetas:
+        return RADIO_PUNTO_PRESION_CON_TEXTO
+    return {
+        (False, False): RADIO_PUNTO_LEJOS, (False, True): RADIO_PUNTO_CON_TEXTO,
+        (True, False): RADIO_PUNTO_VIENTO_LEJOS, (True, True): RADIO_PUNTO_VIENTO_CON_TEXTO,
+    }[es_viento, etiquetas]
+
+
+def hueco_estaciones(variable, etiquetas):
+    """Argumentos de zoom_visible para una variable."""
+    if variable == "Símbolos":
+        return {"pixeles": PIXELES_HUECO_ICONO}
+    es_viento = variable == "Viento"
+    minimo = radio_minimo_punto(variable, etiquetas) * (
+        4.8 if es_viento and not etiquetas else 2.7 if etiquetas else 2.4)
+    metros = METROS_PUNTO_VIENTO if es_viento else METROS_PUNTO
+    return {"pixeles": minimo, "pixeles_maximo": max(32, minimo), "metros": 1.8 * metros}
+
+
+def medidas_capas():
+    """Lo que web/estaciones.js necesita para dibujar igual que construir_mapa."""
+    return {
+        v: {"radio": [radio_minimo_punto(v, e) for e in (False, True)],
+            "metros": METROS_PUNTO_VIENTO if v == "Viento" else METROS_PUNTO}
+        for v in COLUMNAS_VARIABLE
+    } | {
+        "radioCerca": RADIO_PUNTO_CERCA, "textoCerca": PIXELES_TEXTO_CERCA, "flechaSvg": _SVG_FLECHA_VIENTO,
+        "flecha": [LARGO_FLECHA_LEJOS, LARGO_FLECHA_CON_TEXTO], "flechaCerca": LARGO_FLECHA_CERCA,
+    }
 
 
 def seleccionar_columnas_capa(df, columnas, con_datos=True):
@@ -107,11 +141,15 @@ def construir_mapa_base():
 
 
 def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
-                   mostrar_tarjetas_mapa, url_radar, rayos=None, avisos=None, ciclones=None, boyas=None):
-    """Monta el pdk.Deck de la hora y la variable elegidas."""
+                   mostrar_tarjetas_mapa, url_radar, rayos=None, avisos=None, ciclones=None, boyas=None,
+                   con_paquetes=False):
+    """Monta el pdk.Deck de la hora y la variable elegidas.
+
+    con_paquetes: estaciones (df_aeropuertos es None) y rayos van vacíos y los rellena web/estaciones.js.
+    """
     col_color, col_texto, col_vis = COLUMNAS_VARIABLE[variable_elegida]
 
-    df_mapa = df_aeropuertos
+    df_mapa = pd.DataFrame(columns=COLUMNAS_DF_MAPA) if con_paquetes else df_aeropuertos
 
     st.session_state["zoom_mapa"] = max(
         ZOOM_MINIMO_MAPA,
@@ -155,26 +193,15 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
 
     # En «Símbolos» el código quedaba debajo del icono y solo asomaban los más largos.
     etiquetas_visibles = bool(st.session_state["mostrar_etiquetas_mapa"]) and not es_simbolos
-    radio_minimo = {
-        (False, False): RADIO_PUNTO_LEJOS, (False, True): RADIO_PUNTO_CON_TEXTO,
-        (True, False): RADIO_PUNTO_VIENTO_LEJOS, (True, True): RADIO_PUNTO_VIENTO_CON_TEXTO,
-    }[es_viento, etiquetas_visibles]
-    if variable_elegida == "Presión" and etiquetas_visibles:
-        radio_minimo = RADIO_PUNTO_PRESION_CON_TEXTO
+    radio_minimo = radio_minimo_punto(variable_elegida, etiquetas_visibles)
     metros_punto = METROS_PUNTO_VIENTO if es_viento else METROS_PUNTO
 
     if not df_mapa.empty:
-        if es_simbolos:
-            hueco = {"pixeles": PIXELES_HUECO_ICONO}
-        else:
-            hueco_minimo = radio_minimo * (
-                4.8 if es_viento and not etiquetas_visibles else 2.7 if etiquetas_visibles else 2.4)
-            hueco = {
-                "pixeles": hueco_minimo, "pixeles_maximo": max(32, hueco_minimo), "metros": 1.8 * metros_punto}
         # El mismo valor en todas las capas de una estación: se ven o se ocultan juntas.
         df_mapa = df_mapa.assign(desde=zoom_visible(
             df_mapa["lon"], df_mapa["lat"], df_mapa["prioridad"], df_mapa["oaci"],
-            zoom_minimo=ZOOM_MINIMO_MAPA, zoom_maximo=ZOOM_MAXIMO_MAPA, **hueco).round(3))
+            zoom_minimo=ZOOM_MINIMO_MAPA, zoom_maximo=ZOOM_MAXIMO_MAPA,
+            **hueco_estaciones(variable_elegida, etiquetas_visibles)).round(3))
 
     # Las capas conservan siempre la extensión; solo se enciende o apaga.
     # Quitarla de una capa ya creada provoca errores en el navegador.
@@ -249,7 +276,7 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
         lista_capas.extend(crear_capas_avisos(avisos))
 
     # Debajo de las estaciones: no tapan los símbolos ni les quitan el cursor.
-    hay_rayos = rayos is not None and not rayos.empty
+    hay_rayos = rayos is not None and (con_paquetes or not rayos.empty)
     if hay_rayos:
         lista_capas.extend(crear_capas_rayos(rayos, tiempo_elegido))
 
@@ -337,7 +364,15 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
     )
     lista_capas.append(capa_iconos)
 
-    if boyas:
+    if boyas and variable_elegida in VALORES:
+        lista_capas.extend(crear_capas_valores(
+            boyas, st.session_state["zoom_mapa"], aligerar, es_viento, etiquetas_visibles, {
+                "metros": metros_punto, "radio": radio_minimo, "radio_cerca": RADIO_PUNTO_CERCA,
+                "flecha_svg": _SVG_FLECHA_VIENTO, "flecha_cerca": LARGO_FLECHA_CERCA,
+                "flecha": LARGO_FLECHA_CON_TEXTO if etiquetas_visibles else LARGO_FLECHA_LEJOS,
+                "texto_lejos": PIXELES_TEXTO_LEJOS, "texto_cerca": PIXELES_TEXTO_CERCA, "peso": PESO_TEXTO,
+            }))
+    elif boyas:
         lista_capas.extend(crear_capas_boyas(
             boyas, st.session_state["zoom_mapa"], aligerar,
             PIXELES_ICONO_LEJOS, PIXELES_ICONO_CERCA, ZOOM_ICONO_GRANDE))
@@ -352,7 +387,7 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
         views=vistas_mapa(),
         map_style=estilo_mapa(),
         tooltip=({
-            "html": HTML_TARJETAS if mostrar_tarjetas_mapa else HTML_TARJETA_RAYO + HTML_TARJETA_AVISO,
+            "html": HTML_TARJETAS if mostrar_tarjetas_mapa else HTML_TARJETA_RAYO + HTML_TARJETA_AVISO + HTML_TARJETA_BOYA,
             "style": {
                 "backgroundColor": "rgba(30,36,46,0.88)",
                 "color": "#FFFFFF",

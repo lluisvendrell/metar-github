@@ -8,7 +8,7 @@ from datetime import timedelta
 import streamlit as st
 
 from .avisos import FUENTES, NIVELES
-from .boyas import FUENTE as FUENTE_BOYAS, GRADOS, SIN_OLAS
+from .boyas import FUENTE as FUENTE_BOYAS, GRADOS, VALORES
 from .cache import obtener_icon_data_cacheado
 from .ciclones import COLOR_SIN_VIENTO, FUENTE as FUENTE_CICLONES, VIENTOS
 from .encuadre import es_movil
@@ -203,22 +203,27 @@ def mostrar_panel_ciclones(mensaje_ciclones, hay_ciclones):
         )
 
 
-def mostrar_panel_boyas(mensaje_boyas, hay_boyas):
-    """Capa de boyas, con los dibujos de la escala Douglas."""
+def mostrar_panel_boyas(mensaje_boyas, hay_boyas, variable="Símbolos"):
+    """Capa de boyas, con los dibujos de la escala Douglas o el dato de la variable elegida."""
     with st.sidebar.container(key="seccion_boyas"):
         st.toggle(
             "Boyas y oleaje",
             key="mostrar_boyas_mapa",
-            help="Altura de las olas medida por boyas y plataformas, cada hora. Acerca el mapa para ver los metros.",
+            help="Con Tiempo, las olas que miden boyas y plataformas cada hora. Con Temperatura, Presión o Viento, "
+                 "ese dato de cada boya. Enciende Etiquetas para ver los números.",
         )
         if not st.session_state.get("mostrar_boyas_mapa"):
             return
         st.caption(mensaje_boyas)
         if not hay_boyas:
             return
+        if variable in VALORES:  # los colores son los de la leyenda de la variable
+            st.markdown(f'<div class="metar-leyenda"><div class="metar-fuente">{FUENTE_BOYAS}</div></div>',
+                        unsafe_allow_html=True)
+            return
         filas = "".join(
             f'<span><img alt="" src="{obtener_icon_data_cacheado(dibujo)["url"]}">{nombre}<em>{altura}</em></span>'
-            for nombre, altura, dibujo in [*((n, t, d) for _, n, t, d, _ in reversed(GRADOS)), (SIN_OLAS[0], "", SIN_OLAS[1])]
+            for _, nombre, altura, dibujo, _ in reversed(GRADOS)
         )
         st.markdown(
             f"""<div class="metar-leyenda">
@@ -236,7 +241,7 @@ def mostrar_panel_opciones():
         st.toggle(
             "Etiquetas",
             key="mostrar_etiquetas_mapa",
-            help="El dato de cada estación, en el mapa",
+            help="El dato de cada estación y de cada boya, en el mapa",
         )
         st.toggle(
             "Tarjetas al tocar" if es_movil() else "Tarjetas al pasar el cursor",
