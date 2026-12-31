@@ -130,7 +130,7 @@ def mostrar_panel_satelite(mensaje_satelite):
         st.toggle(
             "Satélite",
             key="mostrar_satelite_mapa",
-            help="Nubes a la hora del mapa. Visible y RGB, solo de día; en Asia y Oceanía no hay RGB.",
+            help="Nubes a la hora del mapa. Visible y RGB, solo de día; en Asia y Oceanía no hay RGB ni GeoColor. GeoColor, día y noche: sus luces de ciudad son un fondo fijo, no de esa hora.",
         )
         if not modo_satelite():
             return
@@ -139,6 +139,8 @@ def mostrar_panel_satelite(mensaje_satelite):
             required=True, label_visibility="collapsed", width="stretch",
         )
         st.caption(mensaje_satelite)
+        if modo_satelite() == "geo":
+            st.caption("Noche: azul, nubes bajas · luces fijas")
         st.markdown(
             '<div class="metar-fuente">NASA GIBS · NOAA · JMA · Contains modified EUMETSAT Meteosat data</div>',
             unsafe_allow_html=True,

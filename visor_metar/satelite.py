@@ -1,4 +1,4 @@
-"""Satélite: visible, infrarrojo y RGB. Qué imágenes hay a la hora del mapa.
+"""Satélite: visible, infrarrojo, RGB y GeoColor. Qué imágenes hay a la hora del mapa.
 
 Las imágenes las pide y las dibuja el navegador (web/satelite.js). Aquí solo se comprueba qué
 satélites tienen imagen de esa hora exacta: si falta una, no se enseña otra en su lugar.
@@ -20,27 +20,30 @@ EUMETSAT = "https://view.eumetsat.int/geoserver/wms"
 NASA = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best"
 
 # Clave interna -> nombre en el panel.
-MODOS = {"vis": "Visible", "ir": "Infrarrojo", "rgb": "RGB"}
-MODO_INICIAL = "ir"  # el único que sirve a cualquier hora
+MODOS = {"vis": "Visible", "ir": "Infrarrojo", "rgb": "RGB", "geo": "GeoColor"}
+MODO_INICIAL = "ir"  # el único que sirve a cualquier hora y en todo el mundo
+SOLO_DE_DIA = ("vis", "rgb")
 
 # Altura del sol, en grados, entre la que aparece poco a poco la imagen; por debajo, el mapa normal.
 SOL_VISIBLE = (2, 6)
 SOL_TRUE_COLOUR = (3, 7)
 # El RGB de la NASA (GeoColor) lleva de noche unas luces de ciudad que son un fondo fijo, no de
 # ese momento, y asoman hasta unos 9°. El de EUMETSAT (True Colour) no las tiene.
+# El modo GeoColor las enseña tal como vienen, a cualquier hora, y el panel lo avisa.
 SOL_GEOCOLOR = (9, 12)
 
 # Cada satélite cubre su franja de longitudes. «capas»: modo -> (capa, nivel máximo de la NASA).
 SATELITES = [
     {"id": "meteosat", "zona": "Europa y África", "oeste": -37, "este": 68, "servicio": "eumetsat",
-     "capas": {"vis": ("mtg_fd:vis06_hrfi", 0), "ir": ("mtg_fd:ir105_hrfi", 0), "rgb": ("mtg_fd:rgb_truecolour", 0)}},
+     "capas": {"vis": ("mtg_fd:vis06_hrfi", 0), "ir": ("mtg_fd:ir105_hrfi", 0), "rgb": ("mtg_fd:rgb_truecolour", 0),
+              "geo": ("mtg_fd:rgb_geocolour", 0)}},
     {"id": "goes_este", "zona": "América", "oeste": -106, "este": -37, "servicio": "nasa",
      "capas": {"vis": ("GOES-East_ABI_Band2_Red_Visible_1km", 7), "ir": ("GOES-East_ABI_Band13_Clean_Infrared", 6),
-               "rgb": ("GOES-East_ABI_GeoColor", 7)}},
+               "rgb": ("GOES-East_ABI_GeoColor", 7), "geo": ("GOES-East_ABI_GeoColor", 7)}},
     {"id": "goes_oeste", "zona": "oeste de América", "oeste": -180, "este": -106, "servicio": "nasa",
      "capas": {"vis": ("GOES-West_ABI_Band2_Red_Visible_1km", 7), "ir": ("GOES-West_ABI_Band13_Clean_Infrared", 6),
-               "rgb": ("GOES-West_ABI_GeoColor", 7)}},
-    # La NASA no publica el RGB de Himawari.
+               "rgb": ("GOES-West_ABI_GeoColor", 7), "geo": ("GOES-West_ABI_GeoColor", 7)}},
+    # La NASA no publica el RGB ni el GeoColor de Himawari.
     {"id": "himawari", "zona": "Asia y Oceanía", "oeste": 68, "este": 180, "servicio": "nasa",
      "capas": {"vis": ("Himawari_AHI_Band3_Red_Visible_1km", 7), "ir": ("Himawari_AHI_Band13_Clean_Infrared", 6)}},
 ]
@@ -105,7 +108,7 @@ def _hay_en_eumetsat(capa, momento):
     """EUMETSAT no avisa si falta una hora: entrega la de al lado.
 
     En el infrarrojo dice cuál en una cabecera. En las demás se descubre porque es la misma
-    imagen que la vecina: la anterior en el visible y la siguiente en el RGB (comprobado).
+    imagen que la vecina: la anterior en el visible y la siguiente en RGB y GeoColor (comprobado).
     """
     imagen, aviso = _miniatura(capa, momento)
     if imagen is None:
@@ -177,7 +180,7 @@ def es_de_dia(oeste, este, momento):
 
 def _sol(modo, servicio):
     """Altura del sol, en grados, entre la que aparece la imagen; None si no depende de la luz."""
-    if modo == "ir":
+    if modo not in SOLO_DE_DIA:
         return None
     if modo == "vis":
         return SOL_VISIBLE
@@ -211,7 +214,7 @@ def consultar_satelite(modo, tiempo):
                 fallos += 1
         if not hay:
             # De noche el servicio no publica visible ni RGB: no es que falte.
-            if modo == "ir" or es_de_dia(satelite["oeste"], satelite["este"], momento):
+            if modo not in SOLO_DE_DIA or es_de_dia(satelite["oeste"], satelite["este"], momento):
                 faltan.append(satelite["zona"])
             continue
         fuentes.append(_fuente(satelite, modo))
@@ -227,7 +230,7 @@ def consultar_satelite(modo, tiempo):
         texto = "Sin imagen a esta hora"
     else:
         texto = f"{momento:%H:%M} UTC"
-        if modo != "ir":
+        if modo in SOLO_DE_DIA:
             texto += " · Solo de día"
         if faltan:
             texto += " · Sin imagen: " + ", ".join(faltan)
@@ -258,7 +261,7 @@ def horas_satelite(modo, tiempos, elegida):
     empezado, sondeo = _sondeos.get(modo, (-math.inf, ()))
     if all(f.done() for f in sondeo) and time.monotonic() - empezado >= SEGUNDOS_REINTENTO:
         # Primero las más recientes; en visible y RGB, las de día.
-        orden = sorted(momentos[::-1], key=lambda m: modo != "ir" and not es_de_dia(europa["oeste"], europa["este"], m))
+        orden = sorted(momentos[::-1], key=lambda m: modo in SOLO_DE_DIA and not es_de_dia(europa["oeste"], europa["este"], m))
         _sondeos[modo] = (
             time.monotonic(), [_hilos_sondeo.submit(_sondear, europa, modo, orden[i::_SONDEOS]) for i in range(_SONDEOS)]
         )
