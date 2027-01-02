@@ -375,8 +375,9 @@
   .metar-fuente {
       font-size: 10px;
   }
-  /* Tipo de imagen de satélite */
-  [data-testid="stSidebar"] .st-key-seccion_satelite button {
+  /* Tipo de imagen de satélite y horas de precipitación */
+  [data-testid="stSidebar"] .st-key-seccion_satelite button,
+  [data-testid="stSidebar"] .st-key-acumulado_catalunya button {
       min-height: 0 !important;
       height: 28px !important;
       padding: 0 4px !important;
@@ -385,11 +386,14 @@
       color: var(--metar-tenue) !important;
       box-shadow: none !important;
   }
-  [data-testid="stSidebar"] .st-key-seccion_satelite button p {
+  [data-testid="stSidebar"] .st-key-seccion_satelite button p,
+  [data-testid="stSidebar"] .st-key-acumulado_catalunya button p {
       font-size: 12px !important;
   }
   [data-testid="stSidebar"] .st-key-seccion_satelite button[aria-checked="true"],
-  [data-testid="stSidebar"] .st-key-seccion_satelite button[kind$="Active"] {
+  [data-testid="stSidebar"] .st-key-seccion_satelite button[kind$="Active"],
+  [data-testid="stSidebar"] .st-key-acumulado_catalunya button[aria-checked="true"],
+  [data-testid="stSidebar"] .st-key-acumulado_catalunya button[kind$="Active"] {
       background: rgba(56, 189, 248, 0.22) !important;
       color: var(--metar-texto) !important;
   }
@@ -1008,7 +1012,8 @@
       [data-testid="stSidebar"] [data-testid="stCheckbox"] p {
           font-size: 14px !important;
       }
-      [data-testid="stSidebar"] .st-key-seccion_satelite button {
+      [data-testid="stSidebar"] .st-key-seccion_satelite button,
+      [data-testid="stSidebar"] .st-key-acumulado_catalunya button {
           height: 36px !important;
       }
 
@@ -1176,6 +1181,10 @@
           left: calc(9px + (100% - 18px) * (36 - var(--horas)) / 36);
       }
 
+      /* La tarjeta abierta ocupa ese sitio */
+      body:has(.deck-tooltip[style*="display: block"]) #metar-hud-leyenda {
+          visibility: hidden;
+      }
       /* Leyenda de la variable, pegada a la barra (--metar-barra: su alto, lo pone hud.html) */
       #metar-hud-leyenda {
           left: var(--metar-borde);

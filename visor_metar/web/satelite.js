@@ -86,7 +86,7 @@
         guardadas.set(clave, imagen);  // la más reciente, al final
         return { imagen, completa: true };
       }
-      if (p.modo !== "ir" && !haySol(p, z, x, y, Math.min(...p.fuentes.map((f) => f.sol[0])))) return { imagen: null, completa: true };
+      if (p.fuentes.every((f) => f.sol) && !haySol(p, z, x, y, Math.min(...p.fuentes.map((f) => f.sol[0])))) return { imagen: null, completa: true };
       const { modo, epoca, tiempo, fuentes } = p;
       const hecha = await encargar({ tipo: "tesela", p: { modo, epoca, tiempo, fuentes }, zxy }, vigente);
       if (!hecha) return { imagen: null, completa: false };
@@ -161,8 +161,8 @@
     function transformar(lista) {
       return lista.flatMap((capa) => {
         if (!capa || typeof capa.id !== "string") return [capa];
-        // El radar y los rayos son de la hora del mapa: no acompañan a las nubes de otras horas.
-        if (animacion.marcos.length && /^(radar-rainviewer|capa-rayos)-/.test(capa.id)) return [];
+        // El radar, los rayos, los avisos, los ciclones y las boyas son de la hora del mapa: no acompañan a las nubes de otras horas.
+        if (animacion.marcos.length && /^(radar-rainviewer|capa-rayos|capa-avisos|capa-ciclones|capa-boyas|capa-catalunya)-/.test(capa.id)) return [];
         if (capa.id === "satelite-base") {
           const poner = (prefijo, teselas, opacity) => [...teselas].map(([zxy, image]) =>
             capa.clone({ id: `${prefijo}-${zxy}`, image, opacity, bounds: bucle.limitesTesela(zxy) }));

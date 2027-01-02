@@ -9,8 +9,10 @@ from .aeropuertos import prioridades_aeropuertos
 from .aligerado import zoom_visible
 from .avisos import HTML_TARJETA_AVISO, crear_capas_avisos
 from .boyas import HTML_TARJETA_BOYA, VALORES, crear_capas_boyas, crear_capas_valores
+from .catalunya import HTML_TARJETA_CATALUNYA
 from .ciclones import crear_capas_ciclones
 from .encuadre import vista_inicial
+from .estado import PRECIPITACION
 from .fondo import LETRA, estilo_mapa
 from .instantes import CAMPOS_TARJETA, HTML_TARJETA_ESTACION
 from .radar import crear_capas_radar_rainviewer
@@ -44,6 +46,7 @@ PESO_TEXTO = 600
 RADIO_PUNTO_CERCA = 18
 METROS_PUNTO = 14500
 METROS_PUNTO_VIENTO = 7500  # más pequeño, para que se vea la flecha
+RADIO_PUNTO_SIN_DATO = 5
 RADIO_PUNTO_PRESION_CON_TEXTO = 13  # cuatro cifras
 # Flecha hacia donde va el viento. Sale del centro del punto y mide sobre el terreno
 # 35-60 km según la velocidad, pero en pantalla no baja ni pasa de estos píxeles.
@@ -72,7 +75,7 @@ COLUMNAS_VARIABLE = {
 HTML_TARJETA_RAYO = leer_web("tarjeta_rayo.html")
 HTML_TARJETAS = (
     '<div style="display:block;display:{e};">' + HTML_TARJETA_ESTACION + "</div>" + HTML_TARJETA_RAYO
-    + HTML_TARJETA_AVISO + HTML_TARJETA_BOYA
+    + HTML_TARJETA_AVISO + HTML_TARJETA_BOYA + HTML_TARJETA_CATALUNYA
 )
 
 
@@ -102,7 +105,7 @@ def medidas_capas():
     return {
         v: {"radio": [radio_minimo_punto(v, e) for e in (False, True)],
             "metros": METROS_PUNTO_VIENTO if v == "Viento" else METROS_PUNTO}
-        for v in COLUMNAS_VARIABLE
+        for v in [*COLUMNAS_VARIABLE, PRECIPITACION]
     } | {
         "radioCerca": RADIO_PUNTO_CERCA, "textoCerca": PIXELES_TEXTO_CERCA, "flechaSvg": _SVG_FLECHA_VIENTO,
         "flecha": [LARGO_FLECHA_LEJOS, LARGO_FLECHA_CON_TEXTO], "flechaCerca": LARGO_FLECHA_CERCA,
@@ -142,14 +145,15 @@ def construir_mapa_base():
 
 def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
                    mostrar_tarjetas_mapa, url_radar, rayos=None, avisos=None, ciclones=None, boyas=None,
-                   con_paquetes=False):
+                   con_paquetes=False, catalunya=None):
     """Monta el pdk.Deck de la hora y la variable elegidas.
 
     con_paquetes: estaciones (df_aeropuertos es None) y rayos van vacíos y los rellena web/estaciones.js.
     """
-    col_color, col_texto, col_vis = COLUMNAS_VARIABLE[variable_elegida]
+    con_lluvia = variable_elegida == PRECIPITACION  # los aeropuertos no la miden: solo salen las de Cataluña
+    col_color, col_texto, col_vis = COLUMNAS_VARIABLE["Temperatura" if con_lluvia else variable_elegida]
 
-    df_mapa = pd.DataFrame(columns=COLUMNAS_DF_MAPA) if con_paquetes else df_aeropuertos
+    df_mapa = pd.DataFrame(columns=COLUMNAS_DF_MAPA) if con_paquetes or con_lluvia else df_aeropuertos
 
     st.session_state["zoom_mapa"] = max(
         ZOOM_MINIMO_MAPA,
@@ -364,14 +368,22 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
     )
     lista_capas.append(capa_iconos)
 
+    medidas = {
+        "metros": metros_punto, "radio": radio_minimo, "radio_cerca": RADIO_PUNTO_CERCA,
+        "flecha_svg": _SVG_FLECHA_VIENTO, "flecha_cerca": LARGO_FLECHA_CERCA,
+        "flecha": LARGO_FLECHA_CON_TEXTO if etiquetas_visibles else LARGO_FLECHA_LEJOS,
+        "texto_lejos": PIXELES_TEXTO_LEJOS, "texto_cerca": PIXELES_TEXTO_CERCA, "peso": PESO_TEXTO,
+    }
+    if catalunya:
+        # Sin dato de la variable (Tiempo, Visibilidad), un punto pequeño.
+        sin_dato = variable_elegida in ("Símbolos", "Visibilidad")
+        lista_capas.extend(crear_capas_valores(
+            catalunya, st.session_state["zoom_mapa"], aligerar, es_viento, etiquetas_visibles and not sin_dato,
+            medidas | ({"radio": RADIO_PUNTO_SIN_DATO, "radio_cerca": RADIO_PUNTO_SIN_DATO} if sin_dato else {}),
+            nombre="catalunya"))
     if boyas and variable_elegida in VALORES:
         lista_capas.extend(crear_capas_valores(
-            boyas, st.session_state["zoom_mapa"], aligerar, es_viento, etiquetas_visibles, {
-                "metros": metros_punto, "radio": radio_minimo, "radio_cerca": RADIO_PUNTO_CERCA,
-                "flecha_svg": _SVG_FLECHA_VIENTO, "flecha_cerca": LARGO_FLECHA_CERCA,
-                "flecha": LARGO_FLECHA_CON_TEXTO if etiquetas_visibles else LARGO_FLECHA_LEJOS,
-                "texto_lejos": PIXELES_TEXTO_LEJOS, "texto_cerca": PIXELES_TEXTO_CERCA, "peso": PESO_TEXTO,
-            }))
+            boyas, st.session_state["zoom_mapa"], aligerar, es_viento, etiquetas_visibles, medidas))
     elif boyas:
         lista_capas.extend(crear_capas_boyas(
             boyas, st.session_state["zoom_mapa"], aligerar,
@@ -387,7 +399,7 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
         views=vistas_mapa(),
         map_style=estilo_mapa(),
         tooltip=({
-            "html": HTML_TARJETAS if mostrar_tarjetas_mapa else HTML_TARJETA_RAYO + HTML_TARJETA_AVISO + HTML_TARJETA_BOYA,
+            "html": HTML_TARJETAS if mostrar_tarjetas_mapa else HTML_TARJETA_RAYO + HTML_TARJETA_AVISO + HTML_TARJETA_BOYA + HTML_TARJETA_CATALUNYA,
             "style": {
                 "backgroundColor": "rgba(30,36,46,0.88)",
                 "color": "#FFFFFF",
@@ -402,6 +414,6 @@ def construir_mapa(df_aeropuertos, variable_elegida, tiempo_elegido,
                 "backgroundColor": "transparent", "padding": "0px",
                 "border": "none", "boxShadow": "none",
             },
-        } if mostrar_tarjetas_mapa or hay_rayos or avisos or ciclones or boyas else None),
+        } if mostrar_tarjetas_mapa or hay_rayos or avisos or ciclones or boyas or catalunya else None),
     )
     return deck

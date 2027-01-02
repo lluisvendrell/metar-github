@@ -8,7 +8,7 @@ html,body{margin:0;padding:0;width:1px;height:1px;overflow:hidden;background:tra
   const ventana = window.parent;
   const doc = ventana.document;
   // Al cambiar el contenido de la guía, subir el número: así la ve también quien la ocultó.
-  const CLAVE = "metar_global_ocultar_bienvenida_v5";
+  const CLAVE = "metar_global_ocultar_bienvenida_v6";
 
   const ESTILOS = `
     #metar-welcome-overlay {
@@ -151,6 +151,8 @@ html,body{margin:0;padding:0;width:1px;height:1px;overflow:hidden;background:tra
     ...(DATOS.boyas ? [["Boyas", `${enlace("https://www.weather.gov/", "NOAA / National Weather Service")}, con los partes
       del intercambio meteorológico mundial.${DATOS.puertos ? ` Boyas españolas: ${enlace("https://www.puertos.es/", "Puertos del Estado")}.` : ""}
       Horas anteriores: ${enlace("https://www.ogimet.com/", "Ogimet")}.`]] : []),
+    ...(DATOS.catalunya ? [["Cataluña", `${enlace("https://www.meteo.cat/", "Servei Meteorològic de Catalunya (Meteocat)")}, a través de
+      ${enlace("https://analisi.transparenciacatalunya.cat/", "Dades obertes de la Generalitat de Catalunya")}. Presión llevada al nivel del mar por este visor.`]] : []),
     ["Mapa", `© ${enlace("https://www.openstreetmap.org/copyright", "OpenStreetMap")} contributors,
       © ${enlace("https://carto.com/attribution/", "CARTO")}.
       Fronteras: ${enlace("https://www.naturalearthdata.com/", "Natural Earth")}.`],
@@ -158,7 +160,7 @@ html,body{margin:0;padding:0;width:1px;height:1px;overflow:hidden;background:tra
   ];
 
   const lista = ["radar", "rayos", "satélite", ...(DATOS.avisos ? ["avisos oficiales"] : []),
-    ...(DATOS.ciclones ? ["ciclones"] : []), ...(DATOS.boyas ? ["oleaje"] : [])];
+    ...(DATOS.ciclones ? ["ciclones"] : []), ...(DATOS.boyas ? ["oleaje"] : []), ...(DATOS.catalunya ? ["Cataluña"] : [])];
   const CAPAS = `${lista.slice(0, -1).join(", ")} y ${lista[lista.length - 1]}`;
 
   const tecla = (letra, texto) => `<span><kbd>${letra}</kbd>${texto}</span>`;
@@ -193,7 +195,7 @@ html,body{margin:0;padding:0;width:1px;height:1px;overflow:hidden;background:tra
               <span class="wb-movil">Desliza la tira de arriba. En ☰ están las capas.</span></p>
             <div class="wb-teclas wb-ordenador">
               ${tecla("S", "Tiempo")}${tecla("T", "Temperatura")}${tecla("D", "Temp. 24 h")}${tecla("P", "Presión")}
-              ${tecla("V", "Visibilidad")}${tecla("H", "Humedad")}${tecla("W", "Viento")}
+              ${tecla("V", "Visibilidad")}${tecla("H", "Humedad")}${tecla("W", "Viento")}${DATOS.catalunya ? tecla("L", "Precipitación (Cataluña)") : ""}
             </div>
           </section>
           <section>

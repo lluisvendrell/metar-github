@@ -8,12 +8,18 @@
 /*__SATELITE_HILO_JS__*/
 /*__ALIGERADO_JS__*/
 /*__CONTORNO_JS__*/
+/*__ESTACIONES_JS__*/
   // Cada ejecución del componente Streamlit tiene una instancia nueva.
   // El HUD vive en el documento padre, así que debe reconstruirse cuando
   // cambia la instancia para no conservar handlers ligados a un iframe antiguo.
   const idInstanciaHud = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const bucleRadar = crearBucleRadar(parentWindow, idInstanciaHud);
   const satelite = crearSatelite(parentWindow, bucleRadar);
+  // Antes que el aligerado, que pone el zoom en las capas que salen de aquí.
+  const estaciones = crearEstaciones(parentWindow, bucleRadar, () => {
+    secuenciaEvento += 1;
+    enviar({ tecla: "SinPaquetes", instante: Date.now(), secuencia: secuenciaEvento });
+  });
   const aligerado = crearAligerado(bucleRadar);
   // Pantalla de teléfono, de pie o tumbado: la misma condición que en estilos.css.
   const esMovil = () => parentWindow.matchMedia(
@@ -104,7 +110,8 @@
     "KeyP": "Presión",
     "KeyV": "Visibilidad",
     "KeyH": "Humedad",
-    "KeyW": "Viento"
+    "KeyW": "Viento",
+    "KeyL": "Precipitación"
   };
 
   function normalizarTeclaNavegacion(evento) {
@@ -123,6 +130,7 @@
     if (letra === "V") return "Visibilidad";
     if (letra === "H") return "Humedad";
     if (letra === "W") return "Viento";
+    if (letra === "L") return "Precipitación";
     return evento.key;
   }
 
@@ -169,7 +177,7 @@
           instante: Date.now(),
           secuencia: seqEnvio
         });
-      }, 35);
+      }, estaciones.activo() ? 150 : 35);  // el mapa ya ha cambiado: Python puede esperar a la última
       return;
     } else if (teclaNormalizada === "5") {
       iluminarBotonTiempo("5");
@@ -197,10 +205,12 @@
       secuencia: secuenciaEvento
     });
   }
-  const VARIABLES_PANEL = [
+  const TODAS_LAS_VARIABLES = [
     "Símbolos", "Temperatura", "Temp 24h",
-    "Presión", "Visibilidad", "Humedad", "Viento"
+    "Presión", "Visibilidad", "Humedad", "Viento", "Precipitación"
   ];
+  // Precipitación solo está con las estaciones de Cataluña encendidas (catalunya.py).
+  let VARIABLES_PANEL = TODAS_LAS_VARIABLES.slice(0, -1);
   const ICONOS_VARIABLES_SVG = {
     "Símbolos": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
     "Temperatura": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/><path d="M15 6h4"/><path d="M15 10h3"/><path d="M15 14h4"/></svg>',
@@ -208,7 +218,8 @@
     "Presión": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v7"/><path d="m9 6 3 3 3-3"/><path d="M4 12h16"/><path d="M12 22v-7"/><path d="m9 18 3-3 3 3"/></svg>',
     "Visibilidad": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>',
     "Humedad": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>',
-    "Viento": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>'
+    "Viento": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>',
+    "Precipitación": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/><path d="M16 14v6"/><path d="M8 14v6"/><path d="M12 16v6"/></svg>'
   };
   let variableActivaActual = "Símbolos";
   let mostrarEtiquetasActual = false;
@@ -221,6 +232,7 @@
   let cobertura = { radar: [], rayos: [], texto: "" };
   let arrastrandoSliderHud = false;
   let ultimaLeyendaPintada = null;
+  let acumuladoActual = "24 h";
   let actualizandoDomHud = false;
 
   function actualizarDeslizador(doc) {
@@ -300,6 +312,7 @@
       });
       doc.querySelectorAll("[data-metar-hud-var]").forEach((el) => {
         const activa = el.getAttribute("data-metar-hud-var") === nombreActivo;
+        el.style.display = VARIABLES_PANEL.includes(el.getAttribute("data-metar-hud-var")) ? "" : "none";
         const cambia = activa && el.getAttribute("data-activa") !== "true";
         marcar(el, "data-activa", String(activa));
         // En el móvil la lista es una tira que se desliza: la elegida, a la vista.
@@ -322,6 +335,8 @@
       const elDesfase = doc.getElementById("metar-hud-desfase");
       const elLeyenda = doc.getElementById("metar-hud-leyenda");
       bucleRadar.alCambiarHora(Number(indiceTiempoActual));
+      estaciones.elegir(baseTiempoMsActual / 1000 + Number(indiceTiempoActual) * 1800,
+        variableActivaActual, mostrarEtiquetasActual);
       const checkEtiquetasHud = doc.getElementById("metar-hud-check-etiquetas");
       if (checkEtiquetasHud && checkEtiquetasHud.checked !== mostrarEtiquetasActual) {
         checkEtiquetasHud.checked = mostrarEtiquetasActual;
@@ -335,7 +350,7 @@
       }
       if (elLeyenda && variableActivaActual && ultimaLeyendaPintada !== variableActivaActual) {
         ultimaLeyendaPintada = variableActivaActual;
-        elLeyenda.innerHTML = LEYENDAS_HUD[variableActivaActual];
+        elLeyenda.innerHTML = LEYENDAS_HUD[variableActivaActual].replace("<span>mm</span>", `<span>mm en ${acumuladoActual}</span>`);
       }
       pintarBotonActivo(variableActivaActual);
     } catch (e) { console.debug("[visor METAR]", e); } finally {
@@ -347,6 +362,11 @@
     if (event.data && event.data.type === "streamlit:render") {
       const args = event.data.args || {};
       const seqAck = Number(args.secuencia_procesada || 0);
+      if (args.acumulado && args.acumulado !== acumuladoActual) {
+        acumuladoActual = args.acumulado;
+        ultimaLeyendaPintada = null;
+      }
+      VARIABLES_PANEL = args.con_precipitacion ? TODAS_LAS_VARIABLES : TODAS_LAS_VARIABLES.slice(0, -1);
       if (seqAck > ultimaSecuenciaAck) {
         ultimaSecuenciaAck = seqAck;
       }
@@ -371,6 +391,7 @@
       if (args.secuencia_recibida !== undefined) secuenciaRecibida = Number(args.secuencia_recibida);
       if (args.zona_cargada !== undefined) zonaCargada = args.zona_cargada;
       if (args.cobertura) cobertura = args.cobertura;
+      estaciones.configurar(args.paquetes || null);
       if (args.satelite !== undefined) satelite.configurar(args.satelite);
       if (args.bucle_radar !== undefined) {
         bucleRadar.configurar(args.bucle_radar);
@@ -448,8 +469,9 @@
     if (esMovil() && deckZona.deckPicker && deckZona.props.pickingRadius !== RADIO_DEDO) {
       deckZona.setProps({ pickingRadius: RADIO_DEDO });
     }
-    if (vistaDentroDeZona(limites)) return mostrarAvisoZona(false);
-    mostrarAvisoZona(true);
+    const enNavegador = estaciones.activo();  // ya están las de todo el mundo
+    if (vistaDentroDeZona(limites) || (enNavegador && !estaciones.seguirZona())) return mostrarAvisoZona(false);
+    mostrarAvisoZona(!enNavegador);
     // Un envío nuevo sustituye al anterior: no pisar una tecla que Python aún no ha leído.
     if (secuenciaRecibida < secuenciaEvento && ahora - ultimoEnvio < 5000) return;
     // Si otra tecla sustituyó a la petición, Python ya ha respondido sin cambiar de zona:
@@ -485,6 +507,7 @@
   mostrarAvisoZona(false);
   setInterval(() => {
     try { vigilarZona(); } catch (e) { console.debug("[visor METAR]", e); }
+    try { estaciones.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
     try { aligerado.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
     try { bucleRadar.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
     try { satelite.vigilar(); } catch (e) { console.debug("[visor METAR]", e); }
@@ -713,7 +736,7 @@
     });
 
     const variables = crear(doc, "div", { className: "metar-vidrio metar-hud-variables" });
-    VARIABLES_PANEL.forEach((nombreVar) => {
+    TODAS_LAS_VARIABLES.forEach((nombreVar) => {
       const btn = crear(doc, "button", { type: "button" });
       btn.setAttribute("data-metar-hud-var", nombreVar);
       btn.innerHTML = `<span class="metar-var-svg">${ICONOS_VARIABLES_SVG[nombreVar]}</span><span>${NOMBRES_VARIABLES[nombreVar][1]}</span>`;

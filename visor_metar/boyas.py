@@ -448,30 +448,30 @@ def crear_capas_boyas(direccion, zoom, aligerar, pixeles_lejos, pixeles_cerca, z
     return capas
 
 
-def crear_capas_valores(direccion, zoom, aligerar, viento, etiquetas, medidas):
-    """El dato de cada boya con la forma y los tamaños de los aeropuertos (mapa.py)."""
+def crear_capas_valores(direccion, zoom, aligerar, viento, etiquetas, medidas, nombre="boyas"):
+    """El dato de cada boya, o de cada estación de catalunya.py, con la forma y los tamaños de los aeropuertos (mapa.py)."""
     comun = {"data": direccion, "get_position": "p", "get_filter_value": "[d, f]" if aligerar else "[b, f]",
              "extensions": [{"@@type": "DataFilterExtension", "filterSize": 2}],
              "filter_range": [[-1, zoom], [zoom, ZOOM_FIN]], "filter_enabled": True}
     metros, pixeles = pdk.types.String("meters"), pdk.types.String("pixels")
     capas = [pdk.Layer(
-        "ScatterplotLayer", id="capa-boyas-puntos", get_fill_color="u", get_radius=medidas["metros"],
+        "ScatterplotLayer", id=f"capa-{nombre}-puntos", get_fill_color="u", get_radius=medidas["metros"],
         radius_min_pixels=medidas["radio"], radius_max_pixels=medidas["radio_cerca"], stroked=True,
         get_line_color="s", get_line_width="h", line_width_units=pixeles,
         auto_highlight=True, highlight_color=[56, 189, 248, 235], pickable=True, **comun)]
     if viento:
         capas.insert(0, pdk.Layer(
-            "IconLayer", id="capa-boyas-flechas", icon_atlas=pdk.types.String(medidas["flecha_svg"]),
+            "IconLayer", id=f"capa-{nombre}-flechas", icon_atlas=pdk.types.String(medidas["flecha_svg"]),
             icon_mapping={"flecha": {"x": 0, "y": 0, "width": 256, "height": 256, "mask": True}},
             get_icon="'flecha'", get_color="l ? u : [0, 0, 0, 0]", get_angle="g", get_size="l * 2", size_units=metros,
             size_min_pixels=2 * medidas["flecha"], size_max_pixels=2 * medidas["flecha_cerca"],
             billboard=False, pickable=False, **comun))
         capas.append(pdk.Layer(
-            "ScatterplotLayer", id="capa-boyas-calma", get_fill_color="h == 2 ? s : [0, 0, 0, 0]", get_radius=1100,
+            "ScatterplotLayer", id=f"capa-{nombre}-calma", get_fill_color="h == 2 ? s : [0, 0, 0, 0]", get_radius=1100,
             radius_min_pixels=1.5, radius_max_pixels=3, pickable=False, **comun))
     if etiquetas:
         capas.append(pdk.Layer(
-            "TextLayer", id="capa-boyas-valores", get_text="w",
+            "TextLayer", id=f"capa-{nombre}-valores", get_text="w",
             get_size=medidas["metros"] * medidas["texto_cerca"] / medidas["radio_cerca"], size_units=metros,
             size_min_pixels=medidas["texto_lejos"], size_max_pixels=medidas["texto_cerca"], get_color=[0, 0, 0, 255],
             font_family=pdk.types.String(LETRA), font_weight=medidas["peso"], character_set=pdk.types.String("auto"),

@@ -2,6 +2,8 @@
 
 import streamlit as st
 
+from .estado import PRECIPITACION
+
 
 # variable: (unidad, nota, paradas del degradado (posición %, color, etiqueta))
 DEGRADADOS = {
@@ -32,6 +34,10 @@ BLOQUES = {
         ("#50B4EB", "1–4"), ("#00BEC8", "5–9"), ("#28BE64", "10–14"),
         ("#F5BE23", "15–19"), ("#F28C28", "20–24"), ("#DC2D2D", "≥25"),
     ]),
+    PRECIPITACION: ("mm", "Gris: 0", [
+        ("#7DD3FC", "<1"), ("#2E90FA", "1–5"), ("#22C55E", "5–15"),
+        ("#FACC15", "15–30"), ("#F97316", "30–60"), ("#D92D8A", "≥60"),
+    ]),
 }
 
 
@@ -58,7 +64,9 @@ def html_leyenda(variable):
     )
 
 
-def mostrar_leyenda_variable(variable):
+def mostrar_leyenda_variable(variable, acumulado=""):
     contenido = html_leyenda(variable)
+    if acumulado:  # lo mismo hace web/hud.html con el panel plegado
+        contenido = contenido.replace("<span>mm</span>", f"<span>mm en {acumulado}</span>")
     if contenido:
         st.markdown(f'<div class="metar-leyenda">{contenido}</div>', unsafe_allow_html=True)

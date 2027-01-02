@@ -11,6 +11,12 @@ OPCIONES_VARIABLES = [
     "Símbolos", "Temperatura", "Temp 24h",
     "Presión", "Visibilidad", "Humedad", "Viento",
 ]
+PRECIPITACION = "Precipitación"  # solo con las estaciones de Cataluña (catalunya.py)
+
+
+def opciones_variables():
+    """Las variables que se pueden elegir ahora."""
+    return OPCIONES_VARIABLES + [PRECIPITACION] * bool(st.session_state.get("mostrar_catalunya_mapa"))
 
 
 
@@ -28,9 +34,14 @@ def nombre_variable(variable):
 
 def inicializar_estado(tiempos_disponibles, indice_30m):
     """Rellena los valores que falten en la sesión; la hora inicial es la última con bastantes estaciones."""
+    pedida = st.session_state.pop("hora_pedida", None)  # al encender Cataluña
+    if pedida is not None:
+        st.session_state["selected_time"] = next(
+            (t for t in tiempos_disponibles if t.replace(tzinfo=timezone.utc).timestamp() == pedida),
+            st.session_state.get("selected_time"))
     if st.session_state.get("selected_time") not in tiempos_disponibles:
         st.session_state["selected_time"] = ultima_hora_poblada(tiempos_disponibles, indice_30m)
-    if st.session_state.get("variable_elegida") not in OPCIONES_VARIABLES:
+    if st.session_state.get("variable_elegida") not in opciones_variables():
         st.session_state["variable_elegida"] = "Símbolos"
     st.session_state.setdefault("mostrar_etiquetas_mapa", False)
     st.session_state.setdefault("ultima_secuencia_teclado_metar", 0)
@@ -44,6 +55,7 @@ def inicializar_estado(tiempos_disponibles, indice_30m):
     st.session_state.setdefault("mostrar_avisos_mapa", False)
     st.session_state.setdefault("mostrar_ciclones_mapa", False)
     st.session_state.setdefault("mostrar_boyas_mapa", False)
+    st.session_state.setdefault("mostrar_catalunya_mapa", False)
     if "lat_centro" not in st.session_state:
         for clave, valor in zip(("lat_centro", "lon_centro", "zoom_mapa"), vista_inicial()):
             st.session_state[clave] = valor
@@ -115,7 +127,7 @@ def aplicar_evento(evento_teclado, tiempos_disponibles, indice_tiempo, paises_di
                 st.session_state["sin_paquetes"] = True  # este navegador no puede usarlos
             elif tecla == "SliderTiempo":
                 # Si este evento sustituyó a un cambio de variable aún sin leer, no se pierde.
-                if evento_teclado.get("variable_destino") in OPCIONES_VARIABLES:
+                if evento_teclado.get("variable_destino") in opciones_variables():
                     st.session_state["variable_elegida"] = evento_teclado["variable_destino"]
                 idx_slider = evento_teclado.get("indice_tiempo")
                 if idx_slider is not None:
@@ -126,14 +138,14 @@ def aplicar_evento(evento_teclado, tiempos_disponibles, indice_tiempo, paises_di
                     movido = round((base / 1000 - primera) / 1800)
                     nuevo_indice = max(0, min(len(tiempos_disponibles) - 1, int(idx_slider) + movido))
                     st.session_state["selected_time"] = tiempos_disponibles[nuevo_indice]
-            elif tecla in OPCIONES_VARIABLES:
+            elif tecla in opciones_variables():
                 st.session_state["variable_elegida"] = tecla
             elif tecla in ("ArrowUp", "ArrowDown"):
                 var_destino = evento_teclado.get("variable_destino")
-                if var_destino in OPCIONES_VARIABLES:
+                if var_destino in opciones_variables():
                     st.session_state["variable_elegida"] = var_destino
                 else:
-                    indice_actual = OPCIONES_VARIABLES.index(st.session_state["variable_elegida"])
+                    indice_actual = opciones_variables().index(st.session_state["variable_elegida"])
                     desplazamiento = -1 if tecla == "ArrowUp" else 1
-                    nuevo_indice = (indice_actual + desplazamiento) % len(OPCIONES_VARIABLES)
-                    st.session_state["variable_elegida"] = OPCIONES_VARIABLES[nuevo_indice]
+                    nuevo_indice = (indice_actual + desplazamiento) % len(opciones_variables())
+                    st.session_state["variable_elegida"] = opciones_variables()[nuevo_indice]

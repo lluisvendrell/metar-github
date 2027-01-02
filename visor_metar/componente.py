@@ -11,7 +11,7 @@ import streamlit.components.v1 as components
 from .boyas_descarga import CON_PUERTOS_DEL_ESTADO
 from .cabecera import VERSION
 from .cache import CARPETA_COMPONENTE, NOMBRE_COMPONENTE, obtener_icono_base64
-from .estado import OPCIONES_VARIABLES, nombre_variable
+from .estado import OPCIONES_VARIABLES, PRECIPITACION, nombre_variable
 from .leyendas import html_leyenda
 from .luna import luna_del_lugar, poner_luna
 from .paneles import CLAVES_VARIABLES
@@ -19,6 +19,7 @@ from .rutas import CARPETA_WEB, leer_web
 from .paises import PAISES_MAPA
 
 
+TODAS_LAS_VARIABLES = [*OPCIONES_VARIABLES, PRECIPITACION]
 NAVEGADOR = CARPETA_WEB.parent / "navegador.txt"
 PIEZAS = ("bucle_radar.js", "satelite.js", "satelite_hilo.js", "aligerado.js", "contorno.js", "estaciones.js")
 
@@ -48,10 +49,10 @@ def _crear_componente(fecha_archivo):
     os.makedirs(ruta_dir, exist_ok=True)
     archivo_html = os.path.join(ruta_dir, "index.html")
     html_componente_actual = leer_navegador().replace(
-        "__LEYENDAS_JSON__", json.dumps({v: html_leyenda(v) for v in OPCIONES_VARIABLES}, ensure_ascii=False)
+        "__LEYENDAS_JSON__", json.dumps({v: html_leyenda(v) for v in TODAS_LAS_VARIABLES}, ensure_ascii=False)
     ).replace(
         "__NOMBRES_JSON__",
-        json.dumps({v: [CLAVES_VARIABLES[v], nombre_variable(v)] for v in OPCIONES_VARIABLES}, ensure_ascii=False),
+        json.dumps({v: [CLAVES_VARIABLES[v], nombre_variable(v)] for v in TODAS_LAS_VARIABLES}, ensure_ascii=False),
     ).replace(
         "__PAISES_HUD_JSON__", json.dumps(list(PAISES_MAPA.keys()), ensure_ascii=False)
     )
@@ -91,6 +92,7 @@ def mostrar_bienvenida_inicial():
         "anio": ahora.year,
         "avisos": (CARPETA_WEB.parent / "avisos.py").is_file(),
         "boyas": (CARPETA_WEB.parent / "boyas.py").is_file(),
+        "catalunya": (CARPETA_WEB.parent / "catalunya.py").is_file(),
         "puertos": CON_PUERTOS_DEL_ESTADO,
         "ciclones": (CARPETA_WEB.parent / "ciclones.py").is_file(),
         "iconos": iconos,

@@ -3,16 +3,17 @@
 La hora del mapa no está aquí: es la barra inferior, que crea web/hud.html.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import streamlit as st
 
 from .avisos import FUENTES, NIVELES
 from .boyas import FUENTE as FUENTE_BOYAS, GRADOS, VALORES
+from .catalunya import ACUMULADO_INICIAL, ACUMULADOS, FUENTE as FUENTE_CATALUNYA, al_encender
 from .cache import obtener_icon_data_cacheado
 from .ciclones import COLOR_SIN_VIENTO, FUENTE as FUENTE_CICLONES, VIENTOS
 from .encuadre import es_movil
-from .estado import OPCIONES_VARIABLES, nombre_variable
+from .estado import PRECIPITACION, nombre_variable, opciones_variables
 from .leyendas import mostrar_leyenda_variable
 from .rayos import TRAMOS
 from .satelite import MODO_INICIAL, MODOS
@@ -26,6 +27,7 @@ CLAVES_VARIABLES = {
     "Visibilidad": "btn_var_visibilidad",
     "Humedad": "btn_var_humedad",
     "Viento": "btn_var_viento",
+    PRECIPITACION: "btn_var_precipitacion",
 }
 
 
@@ -51,7 +53,7 @@ def mostrar_panel_variable():
     with st.sidebar.container(key="seccion_variable"):
         titulo_seccion("Variable")
         with st.container(key="grupo_botones_variables_metar", gap=None):
-            for nombre_var in OPCIONES_VARIABLES:
+            for nombre_var in opciones_variables():
                 # hud.html les pone el icono y marca la elegida (data-activa).
                 st.button(
                     nombre_variable(nombre_var),
@@ -60,7 +62,13 @@ def mostrar_panel_variable():
                     args=(nombre_var,),
                     width="stretch",
                 )
-        mostrar_leyenda_variable(variable_elegida)
+        acumulado = ""
+        if variable_elegida == PRECIPITACION:
+            acumulado = st.segmented_control(
+                "Acumulada en", list(ACUMULADOS), key="acumulado_catalunya", default=ACUMULADO_INICIAL,
+                required=True, label_visibility="collapsed", width="stretch",
+            )
+        mostrar_leyenda_variable(variable_elegida, acumulado)
     return variable_elegida, st.session_state["mostrar_tarjetas_mapa"]
 
 
@@ -234,6 +242,24 @@ def mostrar_panel_boyas(mensaje_boyas, hay_boyas, variable="Símbolos"):
             </div>""",
             unsafe_allow_html=True,
         )
+
+
+def mostrar_panel_catalunya(mensaje):
+    """Estaciones de Meteocat. Al encenderlas aparece la variable Precipitación."""
+    with st.sidebar.container(key="seccion_catalunya"):
+        st.toggle(
+            "Cataluña · Meteocat",
+            key="mostrar_catalunya_mapa",
+            on_change=al_encender,
+            help="Las estaciones automáticas de Meteocat, cada media hora. Añade la variable Precipitación.",
+        )
+        if not st.session_state.get("mostrar_catalunya_mapa"):
+            return
+        st.caption(mensaje)
+        descarga = st.session_state.get("descarga_catalunya")  # Meteocat pide decir de cuándo son los datos
+        fecha = f" · Actualizado: {datetime.fromtimestamp(descarga, timezone.utc):%d/%m %H:%M} UTC" if descarga else ""
+        st.markdown(f'<div class="metar-leyenda"><div class="metar-fuente">{FUENTE_CATALUNYA}{fecha}</div></div>',
+                    unsafe_allow_html=True)
 
 
 def mostrar_panel_opciones():
